@@ -1365,6 +1365,21 @@ svg {
    Новая книга
    ========================================================================== */
 
+/* Превью новой книги повторяет пропорции снимка: без «полей» по бокам,
+   высота ограничена, ширина подстраивается через fit-content. */
+.canvas-stage.canvas-stage--book {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  aspect-ratio: 3 / 4;
+  max-height: min(75vh, 480px);
+}
+
+.canvas-stage--book canvas {
+  cursor: default;
+  touch-action: pan-y; /* превью не интерактивное: вертикальный скролл страницы не блокируем */
+}
+
 .book-result {
   display: grid;
   gap: 11px;
@@ -1627,6 +1642,10 @@ svg {
 @media (hover: hover) and (pointer: fine) {
   .canvas-stage[data-empty="false"] canvas {
     cursor: crosshair;
+  }
+
+  .canvas-stage--book[data-empty="false"] canvas {
+    cursor: default;
   }
 }
 

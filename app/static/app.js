@@ -76,6 +76,8 @@
     bookErrorText: $('bookErrorText'),
     btnRetryBook: $('btnRetryBook'),
     bookResult: $('bookResult'),
+    bookStage: $('bookStage'),
+    bookCanvas: $('bookCanvas'),
     bookThickness: $('bookThickness'),
     bookSummary: $('bookSummary'),
     bookVerdict: $('bookVerdict'),
@@ -110,11 +112,15 @@
 
     // Новая книга
     bookFile: null,
+    bookImg: null,
+    bookImgUrl: null,
     book: null,
     bookBusy: false,
     bookError: null,
     bookSeq: 0,
     bookAbort: null,
+    bookCtx: null,
+    bookView: null,       // {w, h, dpr} — размеры канваса разметки новой книги
 
     // Параметры
     refCm: 21,
@@ -259,9 +265,7 @@
   // ------------------------------------------------------------------ //
 
   /** Прямоугольник, в который вписано изображение (object-fit: contain) в CSS-пикселях. */
-  function fitRect() {
-    const img = state.img;
-    const view = state.view;
+  function containRect(img, view) {
     if (!img || !view || !view.w || !view.h) return null;
     const iw = img.naturalWidth || 1;
     const ih = img.naturalHeight || 1;
@@ -269,6 +273,10 @@
     const w = iw * scale;
     const h = ih * scale;
     return { x: (view.w - w) / 2, y: (view.h - h) / 2, w, h };
+  }
+
+  function fitRect() {
+    return containRect(state.img, state.view);
   }
 
   function resizeCanvas() {
@@ -292,6 +300,7 @@
     drawFrame = window.requestAnimationFrame(() => {
       drawFrame = 0;
       drawCanvas();
+      drawBookCanvas();
     });
   }
 
@@ -321,16 +330,21 @@
     ctx.closePath();
   }
 
-  function drawTag(ctx, text, x, y, tokens, place) {
+  function drawTag(ctx, text, x, y, tokens, place, view) {
+    const bounds = view || state.view;
+    if (!bounds) return;
     ctx.save();
     ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
     const padX = 6;
     const tagH = 19;
     const tagW = ctx.measureText(text).width + padX * 2;
     let left = x - tagW / 2;
-    let top = place === 'below' ? y - tagH : y - tagH - 6;
-    const maxLeft = Math.max(4, state.view.w - tagW - 4);
-    const maxTop = Math.max(4, state.view.h - tagH - 4);
+    let top;
+    if (place === 'under') top = y + 6;             // под рамкой (например, подпись корешка)
+    else if (place === 'below') top = y - tagH;     // над точкой/рамкой
+    else top = y - tagH - 6;
+    const maxLeft = Math.max(4, bounds.w - tagW - 4);
+    const maxTop = Math.max(4, bounds.h - tagH - 4);
     left = Math.min(Math.max(4, left), maxLeft);
     top = Math.min(Math.max(4, top), maxTop);
     roundRectPath(ctx, left, top, tagW, tagH, 6);
@@ -504,6 +518,93 @@
     }
   }
 
+  // ------------------------------------------------------------------ //
+  // Канвас новой книги: только показ фото и рамок (без интерактива)
+  // ------------------------------------------------------------------ //
+
+  function resizeBookCanvas() {
+    const canvas = dom.bookCanvas;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return; // канвас скрыт (нет результата/фото)
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const bw = Math.round(rect.width * dpr);
+    const bh = Math.round(rect.height * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+    state.bookView = { w: rect.width, h: rect.height, dpr };
+    drawBookCanvas();
+  }
+
+  /** Фото новой книги с рамками: эталон — Fawn Gold пунктиром, корешок — Teal. */
+  function drawBookCanvas() {
+    const ctx = state.bookCtx;
+    const view = state.bookView;
+    if (!ctx || !view || !view.w || !view.h) return;
+
+    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    ctx.clearRect(0, 0, view.w, view.h);
+
+    const tokens = canvasTokens();
+    ctx.fillStyle = tokens.canvasBg;
+    ctx.fillRect(0, 0, view.w, view.h);
+
+    const img = state.bookImg;
+    const data = state.book;
+    if (!img || !data) return;
+    const r = containRect(img, view);
+    if (!r) return;
+
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
+
+    const pxToCss = (px, py) => ({ x: r.x + (px / iw) * r.w, y: r.y + (py / ih) * r.h });
+    const boxFromBbox = (bbox) => {
+      const p1 = pxToCss(bbox[0], bbox[1]);
+      const p2 = pxToCss(bbox[2], bbox[3]);
+      return { x: p1.x, y: p1.y, w: Math.max(1, p2.x - p1.x), h: Math.max(1, p2.y - p1.y) };
+    };
+
+    // Эталон: пунктирная рамка Fawn Gold и подпись с уверенностью.
+    const ref = data.reference;
+    if (ref && ref.found && Array.isArray(ref.bbox) && ref.bbox.length === 4) {
+      const box = boxFromBbox(ref.bbox);
+      ctx.save();
+      ctx.strokeStyle = tokens.gold;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 5]);
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+      ctx.restore();
+      const conf = ref.confidence != null ? ` · ${Math.round(ref.confidence * 100)}%` : '';
+      drawTag(ctx, `эталон${conf}`, box.x + box.w / 2, box.y - 3, tokens, 'below', view);
+    }
+
+    // Корешок новой книги: сплошная рамка Teal и толщина под рамкой.
+    const bookBox = data.book && data.book.bbox;
+    if (Array.isArray(bookBox) && bookBox.length === 4) {
+      const box = boxFromBbox(bookBox);
+      ctx.save();
+      ctx.strokeStyle = tokens.teal;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
+      ctx.restore();
+      drawTag(
+        ctx,
+        `корешок · ${fmtCm(data.thickness_cm)} см`,
+        box.x + box.w / 2,
+        box.y + box.h - 1,
+        tokens,
+        'under',
+        view
+      );
+    }
+  }
+
   /**
    * Экранные координаты указателя → нормированные координаты изображения 0..1.
    *
@@ -575,6 +676,7 @@
   function bindCanvas() {
     const canvas = dom.canvas;
     state.ctx = canvas.getContext('2d');
+    state.bookCtx = dom.bookCanvas.getContext('2d');
 
     canvas.addEventListener('pointerdown', (event) => {
       if (!state.img) return;
@@ -637,8 +739,11 @@
     if ('ResizeObserver' in window) {
       const observer = new ResizeObserver(() => resizeCanvas());
       observer.observe(dom.canvasStage);
+      const bookObserver = new ResizeObserver(() => resizeBookCanvas());
+      bookObserver.observe(dom.bookStage);
     }
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('resize', resizeBookCanvas);
   }
 
   // ------------------------------------------------------------------ //
@@ -973,12 +1078,28 @@
       toast(problem);
       return;
     }
-    state.bookFile = file;
-    state.bookError = null;
-    dom.bookFileMeta.hidden = false;
-    dom.bookFileMeta.textContent = `Фото: ${file.name} · ${formatBytes(file.size)}`;
-    dom.bookDropTitle.textContent = 'Заменить фото корешка';
-    requestBook();
+    // Сначала декодируем фото для канваса разметки; состояние и запрос меняем
+    // только после успешной загрузки — как и для фото полки.
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (state.bookImgUrl) URL.revokeObjectURL(state.bookImgUrl);
+      state.bookImgUrl = url;
+      state.bookImg = img;
+      state.bookFile = file;
+      state.bookError = null;
+      dom.bookStage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      dom.bookFileMeta.hidden = false;
+      dom.bookFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(file.size)}`;
+      dom.bookDropTitle.textContent = 'Заменить фото корешка';
+      requestBook();
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      toast('Не удалось открыть изображение. Поддерживаются JPG, PNG и WEBP.');
+    };
+    img.src = url;
   }
 
   function bindDropzone(zone, input, onFile) {
@@ -1218,9 +1339,18 @@
     dom.bookLoading.hidden = !busy;
     dom.bookError.hidden = !(!busy && !!error);
     dom.bookErrorText.textContent = error || '';
-    dom.bookResult.hidden = !(!busy && !error && !!book);
+    const ready = !busy && !error && !!book;
+    dom.bookResult.hidden = !ready;
+    dom.bookStage.hidden = !(ready && !!state.bookImg);
+    dom.bookStage.setAttribute('data-empty', state.bookImg ? 'false' : 'true');
 
-    if (busy || error || !book) return;
+    if (!ready) return;
+
+    // Канвас разметки эталона и корешка: после показа stage пересчитываем размеры.
+    if (state.bookImg) {
+      resizeBookCanvas();
+      window.requestAnimationFrame(resizeBookCanvas);
+    }
 
     dom.bookThickness.textContent = fmtCm(book.thickness_cm);
     const ref = book.reference;
