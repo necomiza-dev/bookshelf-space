@@ -1,0 +1,29 @@
+# Render Blueprint для «Корешок — Bookshelf Space».
+# Пошаговая инструкция: docs/DEPLOY.md.
+# Сервис читает тот же Procfile/команду запуска; веса best.pt в git не хранятся —
+# задайте WEIGHTS_URL (ссылка на ассет GitHub Release) в Dashboard или через `sync: false`.
+services:
+  - type: web
+    name: bookshelf-space
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: MODEL_PATH
+        value: weights/best.pt
+      - key: WEIGHTS_URL
+        sync: false # задаётся вручную в Render Dashboard: https://github.com/<user>/<repo>/releases/download/v1.0.0/best.pt
+      - key: YOLO_DEVICE
+        value: cpu
+      - key: MAX_UPLOAD_MB
+        value: "20"
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: LOG_LEVEL
+        value: INFO
