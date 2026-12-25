@@ -1,0 +1,26 @@
+# Корешок — Bookshelf Space · зависимости сервиса и скриптов.
+# Проверено в окружении: Windows 11, Python 3.13.7, NVIDIA GTX 1650 (CUDA 12.6).
+#
+# PyTorch: для Render (Linux, CPU) подключается индекс CPU-колёс. Колёса с локальной
+# меткой +cpu (torch 2.14.1+cpu, torchvision 0.29.1+cpu) считаются более новыми,
+# чем обычные 2.14.1, поэтому pip на Linux выбирает лёгкую CPU-сборку вместо
+# тяжёлых CUDA-колёс с PyPI. Локально уже установленный torch 2.14.1+cu126
+# (с сайта PyTorch cu126) удовлетворяет требованию torch==2.14.1 и не заменяется.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# API
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+pydantic==2.12.5
+
+# Компьютерное зрение и инференс
+ultralytics==8.4.254
+torch==2.14.1
+torchvision==0.29.1
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+numpy==2.5.5
+
+# Скрипты подготовки данных и обучения
+PyYAML==6.0.3

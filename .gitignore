@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Секреты и локальные настройки (шаблон .env.example коммитится)
+.env
+.env.*
+!.env.example
+
+# Исходные данные и датасеты: фото и разметка в репозиторий не попадают
+dataset_raw/
+dataset/
+image/
+annotations_yolo/
+unpaired/
+
+# Результаты обучения Ultralytics и веса
+runs/
+weights/*.pt
+weights/*.onnx
+weights/*.engine
+weights/*.torchscript
+weights/*.pt.part
+*.pt
+
+# Логи и временные файлы скриптов
+*.log
+~$*
+Thumbs.db
+.DS_Store
+
+# Редакторы
+.vscode/
+.idea/
