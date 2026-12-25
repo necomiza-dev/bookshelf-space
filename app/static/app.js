@@ -1,0 +1,1350 @@
+/* Корешок — Bookshelf Space: клиентская логика без фреймворков.
+ *
+ * Что здесь происходит:
+ *   1. Тема (localStorage + prefers-color-scheme), переключатель в шапке.
+ *   2. Загрузка фото полки и фото новой книги (drag-and-drop + input[type=file]).
+ *   3. Канвас: два касания/клика задают линию-границу полки (точки A и B).
+ *      Координаты пересчитываются из CSS-пикселей в пиксели исходного изображения
+ *      (с учётом DPR, масштаба вписывания contain и натуральных размеров фото)
+ *      и нормируются в 0..1 — именно в таком виде они уходят на сервер.
+ *   4. POST /predict_shelf и POST /predict_book, отображение результатов,
+ *      вердикта «поместится / не поместится» и предупреждений.
+ */
+(() => {
+  'use strict';
+
+  const THEME_KEY = 'bookshelf.theme';
+  const MAX_UPLOAD_MB = 20;
+  const API_SHELF = '/predict_shelf';
+  const API_BOOK = '/predict_book';
+
+  // ------------------------------------------------------------------ //
+  // DOM
+  // ------------------------------------------------------------------ //
+
+  const $ = (id) => document.getElementById(id);
+
+  const dom = {
+    themeToggle: $('themeToggle'),
+    themeToggleText: $('themeToggleText'),
+
+    shelfDrop: $('shelfDrop'),
+    shelfInput: $('shelfInput'),
+    shelfDropTitle: $('shelfDropTitle'),
+    shelfFileMeta: $('shelfFileMeta'),
+
+    canvasStage: $('canvasStage'),
+    canvas: $('shelfCanvas'),
+    canvasBusy: $('canvasBusy'),
+    lineHint: $('lineHint'),
+    btnCalc: $('btnCalc'),
+    btnCalcText: $('btnCalcText'),
+    btnResetLine: $('btnResetLine'),
+    btnAddShelf: $('btnAddShelf'),
+    calibSummary: $('calibSummary'),
+    refCm: $('refCm'),
+    manualScale: $('manualScale'),
+    showBoxes: $('showBoxes'),
+
+    scaleBadge: $('scaleBadge'),
+    resultsIdle: $('resultsIdle'),
+    resultsLoading: $('resultsLoading'),
+    resultsError: $('resultsError'),
+    resultsErrorText: $('resultsErrorText'),
+    btnRetryShelf: $('btnRetryShelf'),
+    resultsBody: $('resultsBody'),
+    shelfTabs: $('shelfTabs'),
+    scaleLine: $('scaleLine'),
+    resultWarnings: $('resultWarnings'),
+    statWidth: $('statWidth'),
+    statOccupied: $('statOccupied'),
+    statFree: $('statFree'),
+    statBook: $('statBook'),
+    fitBanner: $('fitBanner'),
+    bookCount: $('bookCount'),
+    bookChips: $('bookChips'),
+    adviceList: $('adviceList'),
+
+    bookDrop: $('bookDrop'),
+    bookInput: $('bookInput'),
+    bookDropTitle: $('bookDropTitle'),
+    bookFileMeta: $('bookFileMeta'),
+    bookRefNote: $('bookRefNote'),
+    bookIdle: $('bookIdle'),
+    bookLoading: $('bookLoading'),
+    bookError: $('bookError'),
+    bookErrorText: $('bookErrorText'),
+    btnRetryBook: $('btnRetryBook'),
+    bookResult: $('bookResult'),
+    bookThickness: $('bookThickness'),
+    bookSummary: $('bookSummary'),
+    bookVerdict: $('bookVerdict'),
+    bookWarnings: $('bookWarnings'),
+    bookAdvice: $('bookAdvice'),
+
+    toast: $('toast'),
+  };
+
+  // ------------------------------------------------------------------ //
+  // Состояние
+  // ------------------------------------------------------------------ //
+
+  const state = {
+    // Фото полки
+    img: null,
+    imgUrl: null,
+    shelfFile: null,
+    lines: [],            // [{a:{x,y}|null, b:{x,y}|null}] — координаты нормированы 0..1
+    active: -1,           // индекс линии, которую сейчас рисуем (-1 — нет активной)
+    hover: null,          // позиция курсора (мышь) для предпросмотра линии
+
+    // Результаты полки
+    result: null,
+    resultKey: null,
+    selectedShelf: 0,
+    lastError: null,      // {key, message}
+    shelfSeq: 0,
+    shelfAbort: null,
+    shelfRequest: null,   // {seq, key, selectLastShelf}
+    shelfTimer: null,
+
+    // Новая книга
+    bookFile: null,
+    book: null,
+    bookBusy: false,
+    bookError: null,
+    bookSeq: 0,
+    bookAbort: null,
+
+    // Параметры
+    refCm: 21,
+    manualScale: null,
+    showBoxes: true,
+
+    // Канвас
+    ctx: null,
+    view: null,           // {w, h, dpr} — размеры в CSS-пикселях и DPR
+
+    // Мелкое состояние UI
+    hintOverride: null,
+    hintTimer: null,
+  };
+
+  // ------------------------------------------------------------------ //
+  // Утилиты
+  // ------------------------------------------------------------------ //
+
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const round4 = (v) => Math.round(v * 1e4) / 1e4;
+
+  const numberFormat = (min, max) => new Intl.NumberFormat('ru-RU', {
+    minimumFractionDigits: min,
+    maximumFractionDigits: max,
+  });
+  const fmt0 = (v) => numberFormat(0, 0).format(Number(v));
+  /** Сантиметры в интерфейсе: от 0 до 2 знаков после запятой (как точность API 0,01 см). */
+  const fmtCm = (v) => numberFormat(0, 2).format(Number(v));
+  const fmt2 = (v) => numberFormat(2, 2).format(Number(v));
+  const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes)) return '';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  class ApiError extends Error {}
+
+  function extractApiError(payload, status) {
+    const detail = payload && payload.detail;
+    if (detail && typeof detail === 'object' && typeof detail.message === 'string') {
+      return detail.message;
+    }
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (status === 413) return 'Файл слишком большой. Сожмите фото или уменьшите разрешение.';
+    if (status === 503) return 'Модель ещё не готова или не обучена. Попробуйте чуть позже.';
+    if (status === 502 || status === 504) return 'Сервер не ответил вовремя (возможен холодный старт). Попробуйте ещё раз.';
+    return `Сервер вернул ошибку ${status}. Попробуйте ещё раз.`;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Тема
+  // ------------------------------------------------------------------ //
+
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  }
+
+  function storedTheme() {
+    try {
+      const value = localStorage.getItem(THEME_KEY);
+      return value === 'light' || value === 'dark' ? value : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function updateThemeToggle() {
+    const theme = currentTheme();
+    const next = theme === 'dark' ? 'светлую' : 'тёмную';
+    dom.themeToggle.setAttribute('aria-label', `Включить ${next} тему`);
+    dom.themeToggle.setAttribute('title', `Включить ${next} тему`);
+    dom.themeToggle.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+    dom.themeToggleText.textContent = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+  }
+
+  function applyTheme(theme, persist) {
+    const value = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', value);
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, value);
+      } catch (err) {
+        /* приватный режим — тема просто не запомнится */
+      }
+    }
+    updateThemeToggle();
+    scheduleDraw(); // цвета канваса читаются из CSS-переменных темы
+  }
+
+  function initTheme() {
+    updateThemeToggle();
+    dom.themeToggle.addEventListener('click', () => {
+      applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    });
+    // Если пользователь ещё не выбирал тему вручную — следуем за системой.
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const onChange = (event) => {
+        if (!storedTheme()) applyTheme(event.matches ? 'light' : 'dark', false);
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onChange);
+      else if (mq.addListener) mq.addListener(onChange);
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Линии и ключи запросов
+  // ------------------------------------------------------------------ //
+
+  function completeLines() {
+    return state.lines.filter((line) => line.a && line.b);
+  }
+
+  /** Ключ текущего запроса: линии + параметры калибровки. */
+  function currentKey() {
+    const lines = completeLines()
+      .map((l) => [l.a.x, l.a.y, l.b.x, l.b.y].map((v) => v.toFixed(4)).join(','))
+      .join(';');
+    return `${lines}|${state.refCm ?? ''}|${state.manualScale ?? ''}`;
+  }
+
+  function freshShelf() {
+    if (!state.result || state.resultKey !== currentKey()) return null;
+    const shelves = state.result.shelves;
+    if (!shelves || !shelves.length) return null;
+    const idx = Math.min(Math.max(0, state.selectedShelf), shelves.length - 1);
+    return { result: state.result, shelves, idx, shelf: shelves[idx] };
+  }
+
+  // ------------------------------------------------------------------ //
+  // Канвас: размеры, отрисовка
+  // ------------------------------------------------------------------ //
+
+  /** Прямоугольник, в который вписано изображение (object-fit: contain) в CSS-пикселях. */
+  function fitRect() {
+    const img = state.img;
+    const view = state.view;
+    if (!img || !view || !view.w || !view.h) return null;
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const scale = Math.min(view.w / iw, view.h / ih);
+    const w = iw * scale;
+    const h = ih * scale;
+    return { x: (view.w - w) / 2, y: (view.h - h) / 2, w, h };
+  }
+
+  function resizeCanvas() {
+    const canvas = dom.canvas;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return; // канвас скрыт (нет фото)
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const bw = Math.round(rect.width * dpr);
+    const bh = Math.round(rect.height * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+    state.view = { w: rect.width, h: rect.height, dpr };
+    drawCanvas();
+  }
+
+  let drawFrame = 0;
+  function scheduleDraw() {
+    if (drawFrame) return;
+    drawFrame = window.requestAnimationFrame(() => {
+      drawFrame = 0;
+      drawCanvas();
+    });
+  }
+
+  /** Цвета канваса берутся из CSS-переменных активной темы (без хардкода). */
+  function canvasTokens() {
+    const cs = getComputedStyle(document.documentElement);
+    const get = (name) => cs.getPropertyValue(name).trim();
+    return {
+      canvasBg: get('--canvas-bg'),
+      teal: get('--teal'),
+      gold: get('--gold'),
+      goldSoft: get('--gold-soft'),
+      photoInk: get('--text-on-photo'),
+      photoScrim: get('--photo-scrim'),
+      markerInk: get('--btn-gold-fg'),
+    };
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  function drawTag(ctx, text, x, y, tokens, place) {
+    ctx.save();
+    ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    const padX = 6;
+    const tagH = 19;
+    const tagW = ctx.measureText(text).width + padX * 2;
+    let left = x - tagW / 2;
+    let top = place === 'below' ? y - tagH : y - tagH - 6;
+    const maxLeft = Math.max(4, state.view.w - tagW - 4);
+    const maxTop = Math.max(4, state.view.h - tagH - 4);
+    left = Math.min(Math.max(4, left), maxLeft);
+    top = Math.min(Math.max(4, top), maxTop);
+    roundRectPath(ctx, left, top, tagW, tagH, 6);
+    ctx.fillStyle = tokens.photoScrim;
+    ctx.fill();
+    ctx.fillStyle = tokens.photoInk;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, left + padX, top + tagH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function drawSegment(ctx, a, b, color, casing, width) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = casing;
+    ctx.lineWidth = width + 3;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMarker(ctx, p, letter, fill, tokens, radius) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = tokens.photoScrim;
+    ctx.stroke();
+    ctx.fillStyle = tokens.markerInk;
+    ctx.font = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(letter, p.x, p.y + 0.5);
+    ctx.restore();
+  }
+
+  const bboxKey = (bbox) => bbox.map((v) => Number(v).toFixed(3)).join(',');
+
+  function drawCanvas() {
+    const ctx = state.ctx;
+    const view = state.view;
+    if (!ctx || !view || !view.w || !view.h) return;
+
+    // Рисуем в CSS-пикселях: трансформация учитывает DPR (backing store больше в dpr раз).
+    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    ctx.clearRect(0, 0, view.w, view.h);
+
+    const tokens = canvasTokens();
+    ctx.fillStyle = tokens.canvasBg;
+    ctx.fillRect(0, 0, view.w, view.h);
+
+    const img = state.img;
+    if (!img) return;
+    const r = fitRect();
+    if (!r) return;
+
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
+
+    // Нормированная точка (0..1) → CSS-пиксели канваса.
+    const toCss = (x, y) => ({ x: r.x + x * r.w, y: r.y + y * r.h });
+    // Пиксель исходного изображения → CSS-пиксели канваса.
+    const pxToCss = (px, py) => ({ x: r.x + (px / iw) * r.w, y: r.y + (py / ih) * r.h });
+
+    const fresh = freshShelf();
+    const shelfIdx = fresh ? fresh.idx : -1;
+    const shelf = fresh ? fresh.shelf : null;
+
+    // 1. Полоса захвата выбранной полки (±tolerance вокруг линии).
+    if (fresh && shelf) {
+      const band = (fresh.result.tolerance_px / ih) * r.h;
+      const a = toCss(shelf.line.x1, shelf.line.y1);
+      const b = toCss(shelf.line.x2, shelf.line.y2);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - band);
+      ctx.lineTo(b.x, b.y - band);
+      ctx.lineTo(b.x, b.y + band);
+      ctx.lineTo(a.x, a.y + band);
+      ctx.closePath();
+      ctx.fillStyle = tokens.goldSoft;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Рамки детекций: корешки (Teal) и эталон (Fawn Gold, пунктир).
+    if (fresh && state.showBoxes) {
+      const selectedBooks = new Map(
+        (shelf ? shelf.books : []).map((book) => [bboxKey(book.bbox_norm), book])
+      );
+      for (const det of fresh.result.detections) {
+        const p1 = pxToCss(det.bbox[0], det.bbox[1]);
+        const p2 = pxToCss(det.bbox[2], det.bbox[3]);
+        const x = p1.x;
+        const y = p1.y;
+        const w = Math.max(1, p2.x - p1.x);
+        const h = Math.max(1, p2.y - p1.y);
+
+        if (det.class_name === 'reference_object') {
+          ctx.save();
+          ctx.strokeStyle = tokens.gold;
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([7, 5]);
+          ctx.strokeRect(x, y, w, h);
+          ctx.restore();
+          drawTag(ctx, `эталон · ${Math.round(det.confidence * 100)}%`, x + w / 2, y - 3, tokens, 'below');
+          continue;
+        }
+
+        const key = bboxKey(det.bbox_norm);
+        const book = selectedBooks.get(key);
+        ctx.save();
+        ctx.strokeStyle = tokens.teal;
+        ctx.globalAlpha = shelf && !book ? 0.42 : 0.95;
+        ctx.lineWidth = book ? 2.2 : 1.5;
+        ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
+        ctx.restore();
+        if (book && w >= 34) {
+          drawTag(ctx, `${fmtCm(book.thickness_cm)} см`, x + w / 2, y - 3, tokens, 'below');
+        }
+      }
+    }
+
+    // 3. Готовые линии полок.
+    const complete = completeLines();
+    complete.forEach((line, k) => {
+      const selected = !!fresh && k === shelfIdx;
+      const a = toCss(line.a.x, line.a.y);
+      const b = toCss(line.b.x, line.b.y);
+      drawSegment(ctx, a, b, selected ? tokens.gold : tokens.teal, tokens.photoScrim, selected ? 4 : 3);
+      drawMarker(ctx, a, 'A', tokens.gold, tokens, 9);
+      drawMarker(ctx, b, 'B', tokens.teal, tokens, 9);
+      if (fresh && fresh.shelves[k]) {
+        const label = `Полка ${k + 1} · ${fmtCm(fresh.shelves[k].width_cm)}\u00A0см`;
+        drawTag(ctx, label, (a.x + b.x) / 2, Math.min(a.y, b.y) - 2, tokens, 'above');
+      }
+    });
+
+    // 4. Активная (незавершённая) линия и предпросмотр для мыши.
+    const activeLine = state.active >= 0 ? state.lines[state.active] : null;
+    if (activeLine && activeLine.a) {
+      const a = toCss(activeLine.a.x, activeLine.a.y);
+      if (state.hover) {
+        const h = toCss(state.hover.x, state.hover.y);
+        ctx.save();
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = tokens.photoInk;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(h.x, h.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawMarker(ctx, a, 'A', tokens.gold, tokens, 10);
+    }
+  }
+
+  /**
+   * Экранные координаты указателя → нормированные координаты изображения 0..1.
+   *
+   * 1) clientX/Y → CSS-пиксели внутри канваса;
+   * 2) CSS-пиксели → пиксели исходного изображения: вычитаем поля вписывания (fit)
+   *    и умножаем на naturalWidth / отображаемую ширину (масштаб отображения);
+   * 3) делим на naturalWidth/naturalHeight → 0..1.
+   * DPR входит в размер backing store канваса (canvas.width = CSS-ширина × dpr),
+   * поэтому в формуле он сокращается; для наглядности пересчёт идёт через
+   * backing-пиксели: deviceX = cssX × dpr, затем / dpr.
+   */
+  function pointerToNormalized(event) {
+    const r = fitRect();
+    if (!r) return null;
+    const rect = dom.canvas.getBoundingClientRect();
+    const dpr = state.view.dpr || 1;
+    const cssX = event.clientX - rect.left;
+    const cssY = event.clientY - rect.top;
+    const deviceX = cssX * dpr;
+    const deviceY = cssY * dpr;
+    const sourceX = ((deviceX / dpr - r.x) / r.w) * state.img.naturalWidth;
+    const sourceY = ((deviceY / dpr - r.y) / r.h) * state.img.naturalHeight;
+    const nx = sourceX / state.img.naturalWidth;
+    const ny = sourceY / state.img.naturalHeight;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+      return null; // касание вне изображения (поля вписывания)
+    }
+    return { x: clamp01(nx), y: clamp01(ny) };
+  }
+
+  // ------------------------------------------------------------------ //
+  // Взаимодействие с канвасом: pointerdown/pointerup (мышь + сенсор + перо)
+  // ------------------------------------------------------------------ //
+
+  let press = null;
+
+  function handleTap(point) {
+    let idx = state.active;
+    if (idx === -1 || !state.lines[idx]) {
+      state.lines.push({ a: null, b: null }); // новое касание после готовой линии — начинаем следующую полку
+      idx = state.lines.length - 1;
+      state.active = idx;
+    }
+    const line = state.lines[idx];
+
+    if (!line.a) {
+      line.a = point;
+      renderControls();
+      scheduleDraw();
+      return;
+    }
+
+    const dx = point.x - line.a.x;
+    const dy = point.y - line.a.y;
+    if (Math.hypot(dx, dy) < 0.02) {
+      flashHint('Точки слишком близко: коснитесь изображения дальше от первой точки.');
+      return;
+    }
+
+    line.b = point;
+    state.active = -1;
+    state.hover = null;
+    // После ответа выберем только что нарисованную полку (последнюю в списке).
+    state.selectedShelf = Number.MAX_SAFE_INTEGER;
+    renderAll();
+    requestShelf({ selectLastShelf: true });
+  }
+
+  function bindCanvas() {
+    const canvas = dom.canvas;
+    state.ctx = canvas.getContext('2d');
+
+    canvas.addEventListener('pointerdown', (event) => {
+      if (!state.img) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      press = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch (err) {
+        /* не критично */
+      }
+    });
+
+    canvas.addEventListener('pointerup', (event) => {
+      if (!press || press.id !== event.pointerId) return;
+      const dx = event.clientX - press.x;
+      const dy = event.clientY - press.y;
+      const elapsed = performance.now() - press.t;
+      press = null;
+      try {
+        canvas.releasePointerCapture(event.pointerId);
+      } catch (err) {
+        /* не критично */
+      }
+      // Касание = короткое нажатие без перетаскивания; свайп не ставит точку.
+      if (Math.hypot(dx, dy) > 12 || elapsed > 900) return;
+      const point = pointerToNormalized(event);
+      if (!point) {
+        flashHint('Касание вне фото: коснитесь самого изображения.');
+        return;
+      }
+      handleTap(point);
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+      press = null;
+    });
+
+    // Предпросмотр линии от точки A до курсора (только для мыши).
+    canvas.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'mouse' || !state.img) return;
+      const activeLine = state.active >= 0 ? state.lines[state.active] : null;
+      const next = activeLine && activeLine.a ? pointerToNormalized(event) : null;
+      const changed = (!!next !== !!state.hover) || (next && state.hover && (next.x !== state.hover.x || next.y !== state.hover.y));
+      if (changed) {
+        state.hover = next;
+        scheduleDraw();
+      }
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      if (state.hover) {
+        state.hover = null;
+        scheduleDraw();
+      }
+    });
+
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+    if ('ResizeObserver' in window) {
+      const observer = new ResizeObserver(() => resizeCanvas());
+      observer.observe(dom.canvasStage);
+    }
+    window.addEventListener('resize', resizeCanvas);
+  }
+
+  // ------------------------------------------------------------------ //
+  // Кнопки канваса и подсказка
+  // ------------------------------------------------------------------ //
+
+  function baseHint() {
+    const complete = completeLines();
+    if (!state.img) {
+      return 'Сначала загрузите фото полки — затем коснитесь изображения в двух местах, чтобы задать границу полки.';
+    }
+    if (state.active >= 0) {
+      const line = state.lines[state.active];
+      if (line && !line.a) {
+        return `Полка ${state.active + 1}: коснитесь первой точки (A) на нижней кромке корешков.`;
+      }
+      return `Полка ${state.active + 1}: коснитесь второй точки (B) — линия пройдёт от A до B.`;
+    }
+    if (!complete.length) {
+      return 'Коснитесь изображения в двух местах, чтобы задать границу полки: первое касание — точка A, второе — точка B. Линия идёт по нижней кромке корешков.';
+    }
+    return `Линий готово: ${complete.length}. Коснитесь изображения ещё раз, чтобы добавить следующую полку, или нажмите «Сбросить линию».`;
+  }
+
+  function flashHint(text) {
+    state.hintOverride = text;
+    window.clearTimeout(state.hintTimer);
+    state.hintTimer = window.setTimeout(() => {
+      state.hintOverride = null;
+      state.hintTimer = null;
+      renderControls();
+    }, 2800);
+    renderControls();
+  }
+
+  function addEmptyShelf() {
+    if (!state.img) {
+      flashHint('Сначала загрузите фото полки.');
+      return;
+    }
+    const activeLine = state.active >= 0 ? state.lines[state.active] : null;
+    if (activeLine && activeLine.a) {
+      flashHint('Сначала завершите текущую линию вторым касанием (точка B).');
+      return;
+    }
+    if (activeLine && !activeLine.a) {
+      flashHint(`Полка ${state.active + 1} уже добавлена — коснитесь первой точки на изображении.`);
+      return;
+    }
+    state.lines.push({ a: null, b: null });
+    state.active = state.lines.length - 1;
+    state.hover = null;
+    renderControls();
+    scheduleDraw();
+  }
+
+  function resetLine() {
+    if (!state.lines.length) return;
+    if (state.active >= 0) {
+      state.lines.splice(state.active, 1);
+      state.active = -1;
+    } else {
+      state.lines.pop();
+    }
+    state.hover = null;
+    window.clearTimeout(state.shelfTimer);
+    state.shelfTimer = null;
+
+    const complete = completeLines();
+    if (!complete.length) {
+      // Линий не осталось — отменяем запросы и очищаем результат.
+      if (state.shelfAbort) state.shelfAbort.abort();
+      state.shelfSeq += 1;
+      state.shelfAbort = null;
+      state.shelfRequest = null;
+      state.result = null;
+      state.resultKey = null;
+      state.lastError = null;
+      state.selectedShelf = 0;
+    } else if (currentKey() !== state.resultKey || state.lastError) {
+      state.shelfTimer = window.setTimeout(() => {
+        state.shelfTimer = null;
+        requestShelf();
+      }, 40);
+    }
+    renderAll();
+  }
+
+  // ------------------------------------------------------------------ //
+  // Параметры эталона и масштаба
+  // ------------------------------------------------------------------ //
+
+  function parseNumberInput(value) {
+    const raw = String(value).replace(',', '.').trim();
+    if (!raw) return null;
+    const number = Number(raw);
+    return Number.isFinite(number) ? number : NaN;
+  }
+
+  function updateCalibrationLabels() {
+    const refText = state.refCm != null ? `${fmtCm(state.refCm)} см` : '—';
+    const manualText = state.manualScale != null ? ` · вручную ${fmtCm(state.manualScale)} px/см` : '';
+    dom.calibSummary.textContent = `Эталон · ${refText}${manualText}`;
+    dom.bookRefNote.textContent = `Эталон: ${refText} · масштаб вручную: ${state.manualScale != null ? `${fmtCm(state.manualScale)} px/см` : 'авто'}`;
+  }
+
+  function onReferenceLengthChanged(commit) {
+    const value = parseNumberInput(dom.refCm.value);
+    const valid = value !== null && !Number.isNaN(value) && value >= 0.5 && value <= 500;
+    dom.refCm.toggleAttribute('aria-invalid', !valid && value !== null);
+    if (!valid) {
+      if (commit) {
+        toast('Длина эталона должна быть от 0,5 до 500 см — оставлено прежнее значение.');
+        dom.refCm.value = String(state.refCm ?? 21);
+        dom.refCm.removeAttribute('aria-invalid');
+      }
+      return;
+    }
+    dom.refCm.removeAttribute('aria-invalid');
+    if (state.refCm === value) return;
+    state.refCm = value;
+    updateCalibrationLabels();
+    if (commit && completeLines().length) scheduleShelfRequest(200);
+  }
+
+  function onManualScaleChanged(commit) {
+    const value = parseNumberInput(dom.manualScale.value);
+    if (value === null) {
+      // Пустое поле — масштаб берётся только по эталону.
+      dom.manualScale.removeAttribute('aria-invalid');
+      if (state.manualScale !== null) {
+        state.manualScale = null;
+        updateCalibrationLabels();
+        if (commit && completeLines().length) scheduleShelfRequest(200);
+      }
+      return;
+    }
+    const valid = !Number.isNaN(value) && value >= 0.1 && value <= 10000;
+    dom.manualScale.toggleAttribute('aria-invalid', !valid);
+    if (!valid) {
+      if (commit) {
+        toast('Ручной масштаб должен быть от 0,1 до 10000 px/см — оставлено прежнее значение.');
+        dom.manualScale.value = state.manualScale != null ? String(state.manualScale) : '';
+        dom.manualScale.removeAttribute('aria-invalid');
+      }
+      return;
+    }
+    if (state.manualScale === value) return;
+    state.manualScale = value;
+    updateCalibrationLabels();
+    if (commit && completeLines().length) scheduleShelfRequest(200);
+  }
+
+  function scheduleShelfRequest(delay) {
+    window.clearTimeout(state.shelfTimer);
+    state.shelfTimer = window.setTimeout(() => {
+      state.shelfTimer = null;
+      requestShelf();
+    }, delay);
+  }
+
+  // ------------------------------------------------------------------ //
+  // Запросы к API
+  // ------------------------------------------------------------------ //
+
+  async function requestShelf(options = {}) {
+    const selectLastShelf = !!options.selectLastShelf;
+    const lines = completeLines();
+    if (!state.img || !state.shelfFile || !lines.length) return;
+
+    window.clearTimeout(state.shelfTimer);
+    state.shelfTimer = null;
+    if (state.shelfAbort) state.shelfAbort.abort();
+
+    const seq = ++state.shelfSeq;
+    const key = currentKey();
+    const controller = new AbortController();
+    state.shelfAbort = controller;
+    state.shelfRequest = { seq, key, selectLastShelf };
+    state.lastError = null;
+    renderAll();
+
+    const form = new FormData();
+    form.append('image', state.shelfFile, state.shelfFile.name || 'shelf.jpg');
+    form.append('lines', JSON.stringify(lines.map(({ a, b }) => ({
+      x1: round4(a.x), y1: round4(a.y), x2: round4(b.x), y2: round4(b.y),
+    }))));
+    if (state.refCm != null) form.append('reference_cm', String(state.refCm));
+    if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
+
+    try {
+      const response = await fetch(API_SHELF, { method: 'POST', body: form, signal: controller.signal });
+      const payload = await response.json().catch(() => null);
+      if (seq !== state.shelfSeq) return;
+      if (!response.ok) throw new ApiError(extractApiError(payload, response.status));
+
+      state.result = payload;
+      state.resultKey = key;
+      state.lastError = null;
+      const count = payload.shelves.length;
+      if (selectLastShelf) state.selectedShelf = count - 1;
+      state.selectedShelf = Math.min(Math.max(0, state.selectedShelf), Math.max(0, count - 1));
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      if (seq !== state.shelfSeq) return;
+      state.lastError = {
+        key,
+        message: error instanceof ApiError
+          ? error.message
+          : 'Сеть недоступна или сервер не отвечает. Проверьте подключение и попробуйте ещё раз.',
+      };
+    } finally {
+      if (seq === state.shelfSeq) {
+        state.shelfAbort = null;
+        state.shelfRequest = null;
+        renderAll();
+      }
+    }
+  }
+
+  async function requestBook() {
+    if (!state.bookFile) return;
+    if (state.bookAbort) state.bookAbort.abort();
+
+    const seq = ++state.bookSeq;
+    const controller = new AbortController();
+    state.bookAbort = controller;
+    state.bookBusy = true;
+    state.bookError = null;
+    renderBook();
+    renderResults();
+    renderControls();
+
+    const form = new FormData();
+    form.append('image', state.bookFile, state.bookFile.name || 'book.jpg');
+    if (state.refCm != null) form.append('reference_cm', String(state.refCm));
+    if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
+
+    try {
+      const response = await fetch(API_BOOK, { method: 'POST', body: form, signal: controller.signal });
+      const payload = await response.json().catch(() => null);
+      if (seq !== state.bookSeq) return;
+      if (!response.ok) throw new ApiError(extractApiError(payload, response.status));
+      state.book = payload;
+      state.bookError = null;
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      if (seq !== state.bookSeq) return;
+      state.book = null;
+      state.bookError = error instanceof ApiError
+        ? error.message
+        : 'Сеть недоступна или сервер не отвечает. Проверьте подключение и попробуйте ещё раз.';
+    } finally {
+      if (seq === state.bookSeq) {
+        state.bookBusy = false;
+        state.bookAbort = null;
+        renderBook();
+        renderResults();
+        renderControls();
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Загрузка файлов
+  // ------------------------------------------------------------------ //
+
+  function validateImageFile(file) {
+    if (!file) return 'Файл не выбран.';
+    const isImage = file.type
+      ? file.type.startsWith('image/')
+      : /\.(jpe?g|png|webp|bmp)$/i.test(file.name || '');
+    if (!isImage) return 'Нужен файл изображения: JPG, PNG или WEBP.';
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      return `Файл больше ${MAX_UPLOAD_MB} МБ — сожмите фото или уменьшите разрешение.`;
+    }
+    return null;
+  }
+
+  function loadShelfFile(file) {
+    const problem = validateImageFile(file);
+    if (problem) {
+      toast(problem);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      // Сбрасываем прошлое фото и все незавершённые запросы.
+      if (state.imgUrl) URL.revokeObjectURL(state.imgUrl);
+      if (state.shelfAbort) state.shelfAbort.abort();
+      window.clearTimeout(state.shelfTimer);
+      state.shelfTimer = null;
+      state.shelfSeq += 1;
+      state.shelfAbort = null;
+      state.shelfRequest = null;
+
+      state.imgUrl = url;
+      state.img = img;
+      state.shelfFile = file;
+      state.lines = [];
+      state.active = -1;
+      state.hover = null;
+      state.result = null;
+      state.resultKey = null;
+      state.lastError = null;
+      state.selectedShelf = 0;
+      state.view = null;
+
+      // Пропорции сцены — по фото (высота дополнительно ограничена в CSS).
+      dom.canvasStage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      dom.canvasStage.setAttribute('data-empty', 'false');
+      dom.shelfFileMeta.hidden = false;
+      dom.shelfFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(file.size)}`;
+      dom.shelfDropTitle.textContent = 'Заменить фото полки';
+
+      renderAll();
+      resizeCanvas();
+      window.requestAnimationFrame(resizeCanvas);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      toast('Не удалось открыть изображение. Поддерживаются JPG, PNG и WEBP.');
+    };
+    img.src = url;
+  }
+
+  function loadBookFile(file) {
+    const problem = validateImageFile(file);
+    if (problem) {
+      toast(problem);
+      return;
+    }
+    state.bookFile = file;
+    state.bookError = null;
+    dom.bookFileMeta.hidden = false;
+    dom.bookFileMeta.textContent = `Фото: ${file.name} · ${formatBytes(file.size)}`;
+    dom.bookDropTitle.textContent = 'Заменить фото корешка';
+    requestBook();
+  }
+
+  function bindDropzone(zone, input, onFile) {
+    zone.addEventListener('click', () => input.click());
+    zone.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        input.click();
+      }
+    });
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      input.value = ''; // чтобы можно было выбрать тот же файл повторно
+      if (file) onFile(file);
+    });
+
+    let depth = 0;
+    zone.addEventListener('dragenter', (event) => {
+      event.preventDefault();
+      depth += 1;
+      zone.classList.add('is-dragover');
+    });
+    zone.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('is-dragover');
+    });
+    zone.addEventListener('dragleave', () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) zone.classList.remove('is-dragover');
+    });
+    zone.addEventListener('drop', (event) => {
+      event.preventDefault();
+      depth = 0;
+      zone.classList.remove('is-dragover');
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (file) onFile(file);
+    });
+  }
+
+  // ------------------------------------------------------------------ //
+  // Отрисовка состояния (без канваса)
+  // ------------------------------------------------------------------ //
+
+  let toastTimer = 0;
+  function toast(message) {
+    dom.toast.textContent = message;
+    dom.toast.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      dom.toast.hidden = true;
+    }, 4200);
+  }
+
+  function renderControls() {
+    const complete = completeLines();
+    const pending = !!(state.shelfRequest && state.shelfRequest.key === currentKey());
+
+    dom.btnResetLine.disabled = !state.img || state.lines.length === 0;
+    dom.btnAddShelf.disabled = !state.img;
+    dom.btnCalc.disabled = !state.img || complete.length === 0 || pending;
+    dom.btnCalc.classList.toggle('is-busy', pending);
+    dom.btnCalcText.textContent = pending ? 'Считаем…' : 'Рассчитать';
+    dom.canvasBusy.hidden = !pending;
+    dom.lineHint.textContent = state.hintOverride || baseHint();
+    updateCalibrationLabels();
+  }
+
+  function setVerdict(container, kind, title, detail) {
+    container.classList.remove('verdict--idle', 'verdict--fit', 'verdict--nofit');
+    container.classList.add(`verdict--${kind}`);
+    const titleEl = container.querySelector('.verdict-title');
+    const detailEl = container.querySelector('.verdict-detail');
+    if (titleEl) titleEl.textContent = title;
+    if (detailEl) detailEl.textContent = detail;
+  }
+
+  /** Вердикт для книги по конкретной полке (округление до 0,01 см — как на сервере). */
+  function computeVerdict(shelf, shelfIndex) {
+    const thickness = round2(state.book.thickness_cm);
+    const free = round2(Math.max(0, shelf.free_cm));
+    const fits = thickness <= free;
+    return { fits, thickness, free, shelfIndex };
+  }
+
+  function renderFitBanner(shelf, shelfIndex) {
+    if (!state.result) return;
+    if (!state.book) {
+      setVerdict(
+        dom.fitBanner,
+        'idle',
+        'Проверка новой книги',
+        'Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на выбранной полке.'
+      );
+      return;
+    }
+    const v = computeVerdict(shelf, shelfIndex);
+    if (v.fits) {
+      setVerdict(
+        dom.fitBanner,
+        'fit',
+        'Поместится',
+        `Толщина ${fmtCm(v.thickness)} см ≤ ${fmtCm(v.free)} см свободного места на полке ${shelfIndex + 1}.`
+      );
+    } else {
+      setVerdict(
+        dom.fitBanner,
+        'nofit',
+        'Не поместится',
+        `Толщина ${fmtCm(v.thickness)} см больше свободного места (${fmtCm(v.free)} см) на полке ${shelfIndex + 1}.`
+      );
+    }
+  }
+
+  function renderWarnings(container, warnings) {
+    if (!warnings || !warnings.length) {
+      container.hidden = true;
+      container.replaceChildren();
+      return;
+    }
+    container.hidden = false;
+    const items = warnings.map((warning) => {
+      const box = el('div', 'warning');
+      box.setAttribute('role', 'note');
+      box.appendChild(el('span', null, warning.message));
+      return box;
+    });
+    container.replaceChildren(...items);
+  }
+
+  function renderTabs(shelves) {
+    if (shelves.length <= 1) {
+      dom.shelfTabs.hidden = true;
+      dom.shelfTabs.replaceChildren();
+      return;
+    }
+    dom.shelfTabs.hidden = false;
+    const tabs = shelves.map((shelf, index) => {
+      const selected = index === state.selectedShelf;
+      const tab = el('button', 'tab', `Полка ${index + 1}`);
+      tab.type = 'button';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.tabIndex = selected ? 0 : -1;
+      tab.dataset.index = String(index);
+      return tab;
+    });
+    dom.shelfTabs.replaceChildren(...tabs);
+  }
+
+  function describeReference(reference, tolerancePx) {
+    const band = `Полоса захвата книг: ±${fmt0(tolerancePx)} px от линии.`;
+    if (reference.found) {
+      return `Эталон: рамка ${fmt0(reference.width_px)} px ≈ ${fmtCm(reference.known_cm)} см · уверенность ${Math.round(reference.confidence * 100)}% · масштаб ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+    }
+    return `Эталон не найден — использован масштаб вручную: ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+  }
+
+  function renderResults() {
+    const hasImage = !!state.img;
+    const lines = completeLines();
+    const hasLines = lines.length > 0;
+    const key = currentKey();
+    const fresh = !!(state.result && state.resultKey === key);
+    const pending = !!(state.shelfRequest && state.shelfRequest.key === key);
+    const error = state.lastError && state.lastError.key === key ? state.lastError : null;
+
+    const showIdle = !hasImage || !hasLines;
+    const showError = hasImage && hasLines && !fresh && !!error && !pending;
+    const showLoading = hasImage && hasLines && !fresh && !showError;
+    const showBody = hasImage && hasLines && fresh;
+
+    dom.resultsIdle.hidden = !showIdle;
+    dom.resultsLoading.hidden = !showLoading;
+    dom.resultsError.hidden = !showError;
+    dom.resultsBody.hidden = !showBody;
+    dom.scaleBadge.hidden = !showBody;
+    dom.scaleLine.hidden = !showBody;
+    dom.resultWarnings.hidden = !showBody;
+    if (!showBody) dom.resultWarnings.replaceChildren();
+
+    if (showError) {
+      dom.resultsErrorText.textContent = error.message;
+    }
+
+    if (!showBody) {
+      dom.shelfTabs.hidden = true;
+      dom.shelfTabs.replaceChildren();
+      return;
+    }
+
+    const freshData = freshShelf();
+    if (!freshData) return;
+    state.selectedShelf = freshData.idx;
+    const { result, shelf, idx, shelves } = freshData;
+
+    dom.scaleBadge.hidden = false;
+    dom.scaleBadge.textContent = `${fmt2(result.reference_px_per_cm)} px/см`;
+    renderTabs(shelves);
+    dom.scaleLine.hidden = false;
+    dom.scaleLine.textContent = describeReference(result.reference, result.tolerance_px);
+    renderWarnings(dom.resultWarnings, result.warnings);
+
+    dom.statWidth.textContent = fmtCm(shelf.width_cm);
+    dom.statOccupied.textContent = fmtCm(shelf.occupied_cm);
+    dom.statFree.textContent = fmtCm(shelf.free_cm);
+    dom.statBook.textContent = state.book ? fmtCm(state.book.thickness_cm) : '—';
+
+    renderFitBanner(shelf, idx);
+
+    // Корешки выбранной полки
+    dom.bookCount.textContent = String(shelf.book_count);
+    if (shelf.books.length) {
+      const chips = shelf.books.map((book) => {
+        const chip = el('span', 'chip');
+        chip.title = `Корешок ${book.index}: толщина ${fmtCm(book.thickness_cm)} см, уверенность ${Math.round(book.confidence * 100)}%`;
+        chip.appendChild(el('span', 'chip-num', String(book.index)));
+        chip.appendChild(document.createTextNode(`${fmtCm(book.thickness_cm)} см`));
+        return chip;
+      });
+      dom.bookChips.replaceChildren(...chips);
+    } else {
+      dom.bookChips.replaceChildren(el('span', 'muted-note', 'На этой полке корешки не найдены.'));
+    }
+
+    dom.adviceList.replaceChildren(
+      ...result.advice.map((text) => el('li', null, text))
+    );
+  }
+
+  function renderBook() {
+    const busy = state.bookBusy;
+    const error = state.bookError;
+    const book = state.book;
+
+    dom.bookIdle.hidden = !(!busy && !book && !error);
+    dom.bookLoading.hidden = !busy;
+    dom.bookError.hidden = !(!busy && !!error);
+    dom.bookErrorText.textContent = error || '';
+    dom.bookResult.hidden = !(!busy && !error && !!book);
+
+    if (busy || error || !book) return;
+
+    dom.bookThickness.textContent = fmtCm(book.thickness_cm);
+    const ref = book.reference;
+    const refText = ref.found
+      ? `эталон ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
+      : 'масштаб вручную, эталон не найден';
+    dom.bookSummary.textContent = `Масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность корешка ${Math.round(book.book.confidence * 100)}%.`;
+
+    renderWarnings(dom.bookWarnings, book.warnings);
+    dom.bookAdvice.replaceChildren(...book.advice.map((text) => el('li', null, text)));
+
+    const freshData = freshShelf();
+    if (!freshData) {
+      setVerdict(
+        dom.bookVerdict,
+        'idle',
+        'Проверка по полке',
+        'Разметьте полку на фото — и здесь появится вердикт, поместится ли книга.'
+      );
+      return;
+    }
+    const v = computeVerdict(freshData.shelf, freshData.idx);
+    if (v.fits) {
+      setVerdict(
+        dom.bookVerdict,
+        'fit',
+        `Поместится на полке ${freshData.idx + 1}`,
+        `Свободно ${fmtCm(v.free)} см ≥ толщина ${fmtCm(v.thickness)} см.`
+      );
+    } else {
+      setVerdict(
+        dom.bookVerdict,
+        'nofit',
+        `Не поместится на полке ${freshData.idx + 1}`,
+        `Свободно ${fmtCm(v.free)} см < толщина ${fmtCm(v.thickness)} см.`
+      );
+    }
+  }
+
+  function renderAll() {
+    renderControls();
+    renderResults();
+    renderBook();
+    scheduleDraw();
+  }
+
+  // ------------------------------------------------------------------ //
+  // События
+  // ------------------------------------------------------------------ //
+
+  function selectShelf(index) {
+    if (!state.result) return;
+    const shelves = state.result.shelves;
+    const next = Math.min(Math.max(0, index), shelves.length - 1);
+    if (next === state.selectedShelf) return;
+    state.selectedShelf = next;
+    renderResults();
+    renderBook();
+    renderControls();
+    scheduleDraw();
+  }
+
+  function bindEvents() {
+    // Левая колонка
+    bindDropzone(dom.shelfDrop, dom.shelfInput, loadShelfFile);
+    bindDropzone(dom.bookDrop, dom.bookInput, loadBookFile);
+
+    dom.btnCalc.addEventListener('click', () => requestShelf());
+    dom.btnResetLine.addEventListener('click', resetLine);
+    dom.btnAddShelf.addEventListener('click', addEmptyShelf);
+    dom.btnRetryShelf.addEventListener('click', () => requestShelf());
+    dom.btnRetryBook.addEventListener('click', () => requestBook());
+
+    dom.refCm.addEventListener('input', () => onReferenceLengthChanged(false));
+    dom.refCm.addEventListener('change', () => onReferenceLengthChanged(true));
+    dom.manualScale.addEventListener('input', () => onManualScaleChanged(false));
+    dom.manualScale.addEventListener('change', () => onManualScaleChanged(true));
+    dom.showBoxes.addEventListener('change', () => {
+      state.showBoxes = dom.showBoxes.checked;
+      scheduleDraw();
+    });
+
+    // Вкладки полок (делегирование, чтобы не перепривязывать обработчики)
+    dom.shelfTabs.addEventListener('click', (event) => {
+      const tab = event.target.closest ? event.target.closest('.tab') : null;
+      if (tab) selectShelf(Number(tab.dataset.index));
+    });
+    dom.shelfTabs.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      const tabs = Array.from(dom.shelfTabs.querySelectorAll('.tab'));
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0) return;
+      event.preventDefault();
+      const dir = event.key === 'ArrowRight' ? 1 : -1;
+      const next = tabs[(current + dir + tabs.length) % tabs.length];
+      selectShelf(Number(next.dataset.index));
+      const refocused = dom.shelfTabs.querySelector('.tab[aria-selected="true"]');
+      if (refocused) refocused.focus();
+    });
+
+    // Файл, уроненный мимо зоны загрузки, не должен открываться в браузере.
+    window.addEventListener('dragover', (event) => event.preventDefault());
+    window.addEventListener('drop', (event) => event.preventDefault());
+  }
+
+  // ------------------------------------------------------------------ //
+  // Старт
+  // ------------------------------------------------------------------ //
+
+  function init() {
+    initTheme();
+    bindCanvas();
+    bindEvents();
+
+    // Начальные значения полей калибровки
+    dom.refCm.value = String(state.refCm);
+    dom.showBoxes.checked = state.showBoxes;
+    updateCalibrationLabels();
+    renderAll();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
