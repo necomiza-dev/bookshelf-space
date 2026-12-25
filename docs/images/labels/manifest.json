@@ -1,0 +1,134 @@
+{
+  "source": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset",
+  "split": "all",
+  "seed": 42,
+  "count_per_split": 2,
+  "items": [
+    {
+      "file": "01_test_IMG_20261224_144823.jpg",
+      "split": "test",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\test\\IMG_20261224_144823.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\test\\IMG_20261224_144823.txt",
+      "original_size": [
+        3264,
+        1472
+      ],
+      "saved_size": [
+        1200,
+        541
+      ],
+      "objects_total": 10,
+      "objects_by_class": {
+        "book_spine": 9,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    },
+    {
+      "file": "02_test_IMG_20261224_145245.jpg",
+      "split": "test",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\test\\IMG_20261224_145245.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\test\\IMG_20261224_145245.txt",
+      "original_size": [
+        3060,
+        4080
+      ],
+      "saved_size": [
+        900,
+        1200
+      ],
+      "objects_total": 2,
+      "objects_by_class": {
+        "book_spine": 1,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    },
+    {
+      "file": "03_train_IMG_20261224_144644.jpg",
+      "split": "train",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\train\\IMG_20261224_144644.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\train\\IMG_20261224_144644.txt",
+      "original_size": [
+        4080,
+        3060
+      ],
+      "saved_size": [
+        1200,
+        900
+      ],
+      "objects_total": 24,
+      "objects_by_class": {
+        "book_spine": 23,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    },
+    {
+      "file": "04_train_IMG_20261224_144840.jpg",
+      "split": "train",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\train\\IMG_20261224_144840.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\train\\IMG_20261224_144840.txt",
+      "original_size": [
+        3264,
+        1472
+      ],
+      "saved_size": [
+        1200,
+        541
+      ],
+      "objects_total": 16,
+      "objects_by_class": {
+        "book_spine": 15,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    },
+    {
+      "file": "05_val_IMG_20261224_144649.jpg",
+      "split": "val",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\val\\IMG_20261224_144649.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\val\\IMG_20261224_144649.txt",
+      "original_size": [
+        4080,
+        3060
+      ],
+      "saved_size": [
+        1200,
+        900
+      ],
+      "objects_total": 30,
+      "objects_by_class": {
+        "book_spine": 29,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    },
+    {
+      "file": "06_val_IMG_20261224_145354.jpg",
+      "split": "val",
+      "source_image": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\images\\val\\IMG_20261224_145354.jpg",
+      "source_label": "C:\\Users\\necom\\OneDrive\\Desktop\\KRLeshenkoML\\dataset\\labels\\val\\IMG_20261224_145354.txt",
+      "original_size": [
+        4080,
+        3060
+      ],
+      "saved_size": [
+        1200,
+        900
+      ],
+      "objects_total": 2,
+      "objects_by_class": {
+        "book_spine": 1,
+        "reference_object": 1
+      },
+      "is_background": false,
+      "invalid_lines": 0
+    }
+  ]
+}
