@@ -70,6 +70,9 @@
     bookDropTitle: $('bookDropTitle'),
     bookFileMeta: $('bookFileMeta'),
     bookRefNote: $('bookRefNote'),
+    bookRotateLeft: $('btnRotateLeft'),
+    bookRotateRight: $('btnRotateRight'),
+    bookRotateNote: $('bookRotateNote'),
     bookIdle: $('bookIdle'),
     bookLoading: $('bookLoading'),
     bookError: $('bookError'),
@@ -78,7 +81,20 @@
     bookResult: $('bookResult'),
     bookStage: $('bookStage'),
     bookCanvas: $('bookCanvas'),
+    bookBusy: $('bookBusy'),
+    bookBusyLabel: $('bookBusyLabel'),
     bookThickness: $('bookThickness'),
+    bookManualBadge: $('bookManualBadge'),
+    bookManualNote: $('bookManualNote'),
+    bookEditActions: $('bookEditActions'),
+    btnEditThickness: $('btnEditThickness'),
+    btnEditThicknessText: $('btnEditThicknessText'),
+    btnAutoThickness: $('btnAutoThickness'),
+    bookEditForm: $('bookEditForm'),
+    bookThicknessInput: $('bookThicknessInput'),
+    btnApplyThickness: $('btnApplyThickness'),
+    btnCancelThickness: $('btnCancelThickness'),
+    bookEditHint: $('bookEditHint'),
     bookSummary: $('bookSummary'),
     bookVerdict: $('bookVerdict'),
     bookWarnings: $('bookWarnings'),
@@ -111,9 +127,17 @@
     shelfTimer: null,
 
     // Новая книга
-    bookFile: null,
-    bookImg: null,
-    bookImgUrl: null,
+    bookFile: null,           // файл, который уходит на сервер (оригинал или повёрнутый)
+    bookOriginalFile: null,   // исходный выбранный файл
+    bookOriginalImg: null,    // декодированный оригинал
+    bookOriginalUrl: null,    // object URL оригинала
+    bookRotatedUrl: null,     // object URL повёрнутого растрового фото (если поворот != 0)
+    bookImg: null,            // фото, которое показываем и отправляем
+    bookRotation: 0,          // 0 / 90 / 180 / 270 — по часовой стрелке
+    bookRotating: false,      // идёт подготовка повёрнутого файла
+    bookRotateSeq: 0,         // защита от устаревших асинхронных поворотов
+    bookManualThickness: null, // ручная толщина, см; null — авто-оценка ИИ
+    bookEditOpen: false,      // открыта форма ручного ввода толщины
     book: null,
     bookBusy: false,
     bookError: null,
@@ -593,9 +617,12 @@
       ctx.lineWidth = 2.2;
       ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
       ctx.restore();
+      const label = bookThicknessIsManual()
+        ? `корешок · ${fmtCm(effectiveBookThickness())} см · вручную`
+        : `корешок · ${fmtCm(data.thickness_cm)} см`;
       drawTag(
         ctx,
-        `корешок · ${fmtCm(data.thickness_cm)} см`,
+        label,
         box.x + box.w / 2,
         box.y + box.h - 1,
         tokens,
@@ -978,6 +1005,7 @@
     renderControls();
 
     const form = new FormData();
+    // state.bookFile — оригинал или повёрнутый на 90° растр (см. rotateBook).
     form.append('image', state.bookFile, state.bookFile.name || 'book.jpg');
     if (state.refCm != null) form.append('reference_cm', String(state.refCm));
     if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
@@ -1084,14 +1112,25 @@
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
-      if (state.bookImgUrl) URL.revokeObjectURL(state.bookImgUrl);
-      state.bookImgUrl = url;
+      // Новое фото — сбрасываем поворот, ручную правку толщины и прошлые запросы.
+      state.bookRotateSeq += 1;
+      if (state.bookAbort) state.bookAbort.abort();
+      if (state.bookOriginalUrl) URL.revokeObjectURL(state.bookOriginalUrl);
+      if (state.bookRotatedUrl) URL.revokeObjectURL(state.bookRotatedUrl);
+      state.bookOriginalUrl = url;
+      state.bookOriginalImg = img;
+      state.bookOriginalFile = file;
+      state.bookRotatedUrl = null;
+      state.bookRotation = 0;
+      state.bookRotating = false;
+      state.bookManualThickness = null;
+      state.bookEditOpen = false;
       state.bookImg = img;
       state.bookFile = file;
+      state.book = null;
       state.bookError = null;
+      resetBookEditHint();
       dom.bookStage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
-      dom.bookFileMeta.hidden = false;
-      dom.bookFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(file.size)}`;
       dom.bookDropTitle.textContent = 'Заменить фото корешка';
       requestBook();
     };
@@ -1177,17 +1216,43 @@
     if (detailEl) detailEl.textContent = detail;
   }
 
+  /** Толщина новой книги, которая участвует в расчёте: ручная или авто от ИИ. */
+  function effectiveBookThickness() {
+    if (state.bookManualThickness != null) return round2(state.bookManualThickness);
+    if (state.book && Number.isFinite(Number(state.book.thickness_cm))) {
+      return round2(state.book.thickness_cm);
+    }
+    return null;
+  }
+
+  function bookThicknessIsManual() {
+    return state.bookManualThickness != null;
+  }
+
   /** Вердикт для книги по конкретной полке (округление до 0,01 см — как на сервере). */
   function computeVerdict(shelf, shelfIndex) {
-    const thickness = round2(state.book.thickness_cm);
+    const thickness = effectiveBookThickness();
+    if (thickness == null) return null;
     const free = round2(Math.max(0, shelf.free_cm));
     const fits = thickness <= free;
-    return { fits, thickness, free, shelfIndex };
+    return {
+      fits,
+      thickness,
+      free,
+      shelfIndex,
+      manual: bookThicknessIsManual(),
+      shortage: fits ? 0 : round2(thickness - free),
+    };
+  }
+
+  function manualSuffix(v) {
+    return v.manual ? ' (толщина вручную)' : '';
   }
 
   function renderFitBanner(shelf, shelfIndex) {
     if (!state.result) return;
-    if (!state.book) {
+    const v = computeVerdict(shelf, shelfIndex);
+    if (!v) {
       setVerdict(
         dom.fitBanner,
         'idle',
@@ -1196,20 +1261,19 @@
       );
       return;
     }
-    const v = computeVerdict(shelf, shelfIndex);
     if (v.fits) {
       setVerdict(
         dom.fitBanner,
         'fit',
         'Поместится',
-        `Толщина ${fmtCm(v.thickness)} см ≤ ${fmtCm(v.free)} см свободного места на полке ${shelfIndex + 1}.`
+        `Толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} ≤ ${fmtCm(v.free)} см свободного места на полке ${shelfIndex + 1}.`
       );
     } else {
       setVerdict(
         dom.fitBanner,
         'nofit',
         'Не поместится',
-        `Толщина ${fmtCm(v.thickness)} см больше свободного места (${fmtCm(v.free)} см) на полке ${shelfIndex + 1}.`
+        `Толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} больше свободного места (${fmtCm(v.free)} см) на полке ${shelfIndex + 1}. Не хватает ${fmtCm(v.shortage)} см — освободите место или выберите другую полку.`
       );
     }
   }
@@ -1306,7 +1370,8 @@
     dom.statWidth.textContent = fmtCm(shelf.width_cm);
     dom.statOccupied.textContent = fmtCm(shelf.occupied_cm);
     dom.statFree.textContent = fmtCm(shelf.free_cm);
-    dom.statBook.textContent = state.book ? fmtCm(state.book.thickness_cm) : '—';
+    const thickness = effectiveBookThickness();
+    dom.statBook.textContent = thickness != null ? fmtCm(thickness) : '—';
 
     renderFitBanner(shelf, idx);
 
@@ -1330,37 +1395,106 @@
     );
   }
 
+  /** Поворот хранится по часовой стрелке (0/90/180/270), а подпись — «как повернули». */
+  function rotationText(rotation) {
+    if (rotation === 90) return 'на 90° по часовой стрелке';
+    if (rotation === 180) return 'на 180°';
+    if (rotation === 270) return 'на 90° против часовой стрелки';
+    return 'без поворота';
+  }
+
+  function updateBookRotateNote() {
+    if (!state.bookOriginalImg) {
+      dom.bookRotateNote.textContent = 'Фото сделано боком? После загрузки поверните снимок, чтобы корешок встал вертикально, — толщина пересчитается.';
+      return;
+    }
+    if (state.bookRotating || state.bookBusy) {
+      dom.bookRotateNote.textContent = state.bookRotation
+        ? `Поворот фото ${rotationText(state.bookRotation)} — пересчитываем толщину…`
+        : 'Измеряем корешок на фото…';
+      return;
+    }
+    dom.bookRotateNote.textContent = state.bookRotation
+      ? `Фото повёрнуто ${rotationText(state.bookRotation)}. Толщина посчитана по повёрнутому снимку; можно повернуть ещё раз или вернуть к 0°.`
+      : 'Фото сделано боком? Поверните снимок на 90°, чтобы корешок встал вертикально, — толщина пересчитается.';
+  }
+
+  function updateBookFileMeta() {
+    const file = state.bookOriginalFile;
+    const img = state.bookImg;
+    if (!file || !img) {
+      dom.bookFileMeta.hidden = true;
+      return;
+    }
+    const bytes = state.bookRotatedUrl && state.bookFile ? state.bookFile.size : file.size;
+    const rot = state.bookRotation ? ` · поворот ${rotationText(state.bookRotation)}` : '';
+    dom.bookFileMeta.hidden = false;
+    dom.bookFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(bytes)}${rot}`;
+  }
+
   function renderBook() {
     const busy = state.bookBusy;
     const error = state.bookError;
     const book = state.book;
+    const img = state.bookImg;
+    const ready = !busy && !error && !!book;
 
-    dom.bookIdle.hidden = !(!busy && !book && !error);
-    dom.bookLoading.hidden = !busy;
+    dom.bookIdle.hidden = !(!busy && !img && !error && !book);
+    dom.bookLoading.hidden = !(busy && !img);
     dom.bookError.hidden = !(!busy && !!error);
     dom.bookErrorText.textContent = error || '';
-    const ready = !busy && !error && !!book;
     dom.bookResult.hidden = !ready;
-    dom.bookStage.hidden = !(ready && !!state.bookImg);
-    dom.bookStage.setAttribute('data-empty', state.bookImg ? 'false' : 'true');
 
-    if (!ready) return;
+    // Превью живёт и во время повторного расчёта после поворота: фото остаётся
+    // на экране, а поверх него показывается индикатор «Измеряем…».
+    dom.bookStage.hidden = !img;
+    dom.bookStage.setAttribute('data-empty', img ? 'false' : 'true');
+    dom.bookBusy.hidden = !(busy || state.bookRotating);
+    dom.bookBusyLabel.textContent = state.bookRotating ? 'Поворачиваем…' : 'Измеряем…';
 
-    // Канвас разметки эталона и корешка: после показа stage пересчитываем размеры.
-    if (state.bookImg) {
+    const canRotate = !!state.bookOriginalImg && !busy && !state.bookRotating;
+    dom.bookRotateLeft.disabled = !canRotate;
+    dom.bookRotateRight.disabled = !canRotate;
+    updateBookRotateNote();
+    updateBookFileMeta();
+
+    if (img) {
       resizeBookCanvas();
       window.requestAnimationFrame(resizeBookCanvas);
     }
+    if (!ready) return;
 
-    dom.bookThickness.textContent = fmtCm(book.thickness_cm);
+    const manual = bookThicknessIsManual();
+    const thickness = effectiveBookThickness();
+    dom.bookThickness.textContent = fmtCm(thickness);
+    dom.bookManualBadge.hidden = !manual;
+    dom.bookManualNote.hidden = !manual;
+    dom.bookManualNote.textContent = manual
+      ? `Авто-оценка ИИ: ${fmtCm(book.thickness_cm)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
+      : '';
+    dom.bookEditActions.hidden = state.bookEditOpen;
+    dom.btnAutoThickness.hidden = !manual;
+    dom.btnEditThicknessText.textContent = manual ? 'Изменить толщину вручную' : 'Уточнить толщину вручную';
+    dom.btnEditThickness.setAttribute('aria-expanded', state.bookEditOpen ? 'true' : 'false');
+    dom.bookEditForm.hidden = !state.bookEditOpen;
+
     const ref = book.reference;
     const refText = ref.found
       ? `эталон ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
       : 'масштаб вручную, эталон не найден';
-    dom.bookSummary.textContent = `Масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность корешка ${Math.round(book.book.confidence * 100)}%.`;
+    const autoNote = manual ? ` Толщина вручную: ${fmtCm(thickness)} см.` : '';
+    dom.bookSummary.textContent = `Масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность корешка ${Math.round(book.book.confidence * 100)}%.${autoNote}`;
 
     renderWarnings(dom.bookWarnings, book.warnings);
-    dom.bookAdvice.replaceChildren(...book.advice.map((text) => el('li', null, text)));
+    // Совет API о толщине относится к авто-оценке; при ручной правке показываем
+    // актуальное значение, чтобы список советов не противоречил числу выше.
+    const advice = book.advice.map((text) => {
+      if (manual && /^Толщина выбранного корешка/i.test(text)) {
+        return `Толщина указана вручную: ${fmtCm(thickness)} см (авто-оценка ИИ: ${fmtCm(book.thickness_cm)} см).`;
+      }
+      return text;
+    });
+    dom.bookAdvice.replaceChildren(...advice.map((text) => el('li', null, text)));
 
     const freshData = freshShelf();
     if (!freshData) {
@@ -1378,16 +1512,196 @@
         dom.bookVerdict,
         'fit',
         `Поместится на полке ${freshData.idx + 1}`,
-        `Свободно ${fmtCm(v.free)} см ≥ толщина ${fmtCm(v.thickness)} см.`
+        `Свободно ${fmtCm(v.free)} см ≥ толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}.`
       );
     } else {
       setVerdict(
         dom.bookVerdict,
         'nofit',
         `Не поместится на полке ${freshData.idx + 1}`,
-        `Свободно ${fmtCm(v.free)} см < толщина ${fmtCm(v.thickness)} см.`
+        `Свободно ${fmtCm(v.free)} см < толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}. Не хватает ${fmtCm(v.shortage)} см — освободите место или выберите другую полку.`
       );
     }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Ручная правка толщины новой книги
+  // ------------------------------------------------------------------ //
+
+  function bookEditDefaultHint() {
+    return 'От 0,01 до 100 см. Вердикт по полке пересчитается.';
+  }
+
+  function resetBookEditHint() {
+    dom.bookThicknessInput.removeAttribute('aria-invalid');
+    dom.bookEditHint.classList.remove('is-error');
+    dom.bookEditHint.textContent = bookEditDefaultHint();
+  }
+
+  function openBookEdit() {
+    if (!state.book || state.bookBusy || state.bookError) return;
+    const thickness = effectiveBookThickness();
+    state.bookEditOpen = true;
+    dom.bookThicknessInput.value = thickness != null ? String(thickness) : '';
+    resetBookEditHint();
+    renderBook();
+    dom.bookThicknessInput.focus();
+    dom.bookThicknessInput.select();
+  }
+
+  function closeBookEdit(options = {}) {
+    if (!state.bookEditOpen) return;
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    renderBook();
+    if (options.refocus) dom.btnEditThickness.focus();
+  }
+
+  function applyManualThickness(event) {
+    if (event) event.preventDefault();
+    if (!state.book || state.bookBusy) return;
+    const value = parseNumberInput(dom.bookThicknessInput.value);
+    const valid = value !== null && !Number.isNaN(value) && value >= 0.01 && value <= 100;
+    if (!valid) {
+      dom.bookThicknessInput.setAttribute('aria-invalid', 'true');
+      dom.bookEditHint.classList.add('is-error');
+      dom.bookEditHint.textContent = value !== null && !Number.isNaN(value)
+        ? 'Толщина должна быть от 0,01 до 100 см.'
+        : 'Введите толщину числом, например 2,45.';
+      dom.bookThicknessInput.focus();
+      return;
+    }
+    const manual = round2(value);
+    state.bookManualThickness = manual;
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    renderAll();
+    dom.btnEditThickness.focus();
+    toast(`Толщина уточнена вручную: ${fmtCm(manual)} см.`);
+  }
+
+  function clearManualThickness() {
+    if (state.bookManualThickness == null || state.bookBusy) return;
+    state.bookManualThickness = null;
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    renderAll();
+    dom.btnEditThickness.focus();
+    toast(state.book ? `Возвращена авто-оценка ИИ: ${fmtCm(state.book.thickness_cm)} см.` : 'Возвращена авто-оценка ИИ.');
+  }
+
+  // ------------------------------------------------------------------ //
+  // Поворот фото новой книги на 90° (клиентский, без изменений API)
+  // ------------------------------------------------------------------ //
+
+  function drawRotatedToCanvas(img, rotation) {
+    const w = img.naturalWidth || 1;
+    const h = img.naturalHeight || 1;
+    const swap = rotation === 90 || rotation === 270;
+    const canvas = document.createElement('canvas');
+    canvas.width = swap ? h : w;
+    canvas.height = swap ? w : h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // Подложка на случай PNG с прозрачностью: после поворота сохраняем в JPEG.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    return canvas;
+  }
+
+  function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        reject(new Error('toBlob не поддерживается'));
+        return;
+      }
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('Не удалось подготовить изображение'));
+      }, type, quality);
+    });
+  }
+
+  function decodeImageUrl(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Не удалось декодировать изображение'));
+      img.src = url;
+    });
+  }
+
+  async function rotateBook(delta) {
+    if (!state.bookOriginalImg || !state.bookOriginalFile || state.bookBusy || state.bookRotating) return;
+    const rotation = (state.bookRotation + delta + 360) % 360;
+    const seq = ++state.bookRotateSeq;
+    state.bookRotating = true;
+    renderBook();
+
+    let nextImg = null;
+    let nextUrl = null;
+    let nextFile = null;
+    try {
+      if (rotation === 0) {
+        // Возврат к исходному файлу без повторного сжатия.
+        nextImg = state.bookOriginalImg;
+        nextUrl = state.bookOriginalUrl;
+        nextFile = state.bookOriginalFile;
+      } else {
+        const canvas = drawRotatedToCanvas(state.bookOriginalImg, rotation);
+        let blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+        const limit = MAX_UPLOAD_MB * 1024 * 1024;
+        if (blob.size > limit) blob = await canvasToBlob(canvas, 'image/jpeg', 0.82);
+        if (blob.size > limit) throw new Error('Повёрнутое фото получилось больше 20 МБ');
+        const rotatedUrl = URL.createObjectURL(blob);
+        let decoded = null;
+        try {
+          decoded = await decodeImageUrl(rotatedUrl);
+        } catch (err) {
+          URL.revokeObjectURL(rotatedUrl);
+          throw err;
+        }
+        const base = (state.bookOriginalFile.name || 'book').replace(/\.[^.]+$/, '');
+        nextImg = decoded;
+        nextUrl = rotatedUrl;
+        nextFile = new File([blob], `${base}-rot${rotation}.jpg`, { type: 'image/jpeg' });
+      }
+    } catch (err) {
+      if (seq === state.bookRotateSeq) {
+        state.bookRotating = false;
+        renderBook();
+        toast('Не удалось повернуть фото. Попробуйте ещё раз.');
+      }
+      return;
+    }
+
+    // Пока готовился файл, пользователь мог выбрать другое фото.
+    if (seq !== state.bookRotateSeq) {
+      if (rotation !== 0 && nextUrl) URL.revokeObjectURL(nextUrl);
+      return;
+    }
+
+    const previousRotatedUrl = state.bookRotatedUrl;
+    state.bookRotating = false;
+    state.bookRotation = rotation;
+    state.bookImg = nextImg;
+    state.bookFile = nextFile;
+    state.bookRotatedUrl = rotation === 0 ? null : nextUrl;
+    // Старый результат относится к прежней ориентации — сбрасываем его.
+    state.book = null;
+    state.bookError = null;
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    dom.bookStage.style.aspectRatio = `${nextImg.naturalWidth} / ${nextImg.naturalHeight}`;
+    if (previousRotatedUrl && previousRotatedUrl !== state.bookRotatedUrl) {
+      URL.revokeObjectURL(previousRotatedUrl);
+    }
+    requestBook();
   }
 
   function renderAll() {
@@ -1423,6 +1737,22 @@
     dom.btnAddShelf.addEventListener('click', addEmptyShelf);
     dom.btnRetryShelf.addEventListener('click', () => requestShelf());
     dom.btnRetryBook.addEventListener('click', () => requestBook());
+
+    // Новая книга: поворот фото и ручная правка толщины
+    dom.bookRotateLeft.addEventListener('click', () => rotateBook(-90));
+    dom.bookRotateRight.addEventListener('click', () => rotateBook(90));
+    dom.btnEditThickness.addEventListener('click', openBookEdit);
+    dom.btnCancelThickness.addEventListener('click', () => closeBookEdit({ refocus: true }));
+    dom.btnAutoThickness.addEventListener('click', clearManualThickness);
+    dom.bookEditForm.addEventListener('submit', applyManualThickness);
+    dom.bookThicknessInput.addEventListener('input', () => {
+      resetBookEditHint();
+    });
+    dom.bookEditForm.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeBookEdit({ refocus: true });
+    });
 
     dom.refCm.addEventListener('input', () => onReferenceLengthChanged(false));
     dom.refCm.addEventListener('change', () => onReferenceLengthChanged(true));

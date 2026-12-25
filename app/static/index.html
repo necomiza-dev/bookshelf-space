@@ -299,6 +299,27 @@
         <p class="file-meta" id="bookFileMeta" hidden></p>
         <p class="ref-note" id="bookRefNote">Эталон: 21 см · масштаб вручную: авто</p>
 
+        <div class="book-tools" role="group" aria-labelledby="bookRotateLabel">
+          <span class="book-tools-label" id="bookRotateLabel">Поворот фото</span>
+          <div class="book-tools-row">
+            <button class="btn btn--ghost btn--compact" id="btnRotateLeft" type="button" disabled title="Повернуть фото против часовой стрелки на 90°" aria-label="Повернуть фото против часовой стрелки на 90 градусов">
+              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M4.5 5v5h5"/>
+                <path d="M5.2 10a8 8 0 1 1 1.3 7.4"/>
+              </svg>
+              Влево на 90°
+            </button>
+            <button class="btn btn--ghost btn--compact" id="btnRotateRight" type="button" disabled title="Повернуть фото по часовой стрелке на 90°" aria-label="Повернуть фото по часовой стрелке на 90 градусов">
+              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M19.5 5v5h-5"/>
+                <path d="M18.8 10a8 8 0 1 0-1.3 7.4"/>
+              </svg>
+              Вправо на 90°
+            </button>
+          </div>
+          <p class="book-tools-note" id="bookRotateNote">Фото сделано боком? После загрузки поверните снимок, чтобы корешок встал вертикально, — толщина пересчитается.</p>
+        </div>
+
         <div class="state state--compact" id="bookIdle">
           <p class="state-text">Загрузите фото корешка рядом с эталоном — посчитаем толщину в сантиметрах и проверим, поместится ли книга на выбранной полке.</p>
         </div>
@@ -312,13 +333,38 @@
           <button class="btn btn--ghost" id="btnRetryBook" type="button">Попробовать снова</button>
         </div>
 
+        <div class="canvas-stage canvas-stage--book" id="bookStage" data-empty="true" hidden>
+          <canvas id="bookCanvas" role="img" aria-label="Фото корешка новой книги; после расчёта — с рамками эталона и выбранного корешка"></canvas>
+          <div class="canvas-busy" id="bookBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span><span id="bookBusyLabel">Измеряем…</span></div>
+        </div>
+
         <div class="book-result" id="bookResult" hidden>
-          <div class="canvas-stage canvas-stage--book" id="bookStage" data-empty="true" hidden>
-            <canvas id="bookCanvas" role="img" aria-label="Фото корешка новой книги с разметкой: эталон и корешок"></canvas>
-          </div>
           <div class="book-number">
             <span class="stat-label">Толщина корешка</span>
-            <span class="book-number-value"><span id="bookThickness">—</span><span class="unit">см</span></span>
+            <span class="book-number-value">
+              <span id="bookThickness">—</span><span class="unit">см</span>
+              <span class="manual-badge" id="bookManualBadge" hidden>вручную</span>
+            </span>
+            <p class="book-manual-note" id="bookManualNote" hidden></p>
+            <div class="book-edit-actions" id="bookEditActions">
+              <button class="btn btn--ghost btn--compact" id="btnEditThickness" type="button" aria-controls="bookEditForm" aria-expanded="false">
+                <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                  <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17Z"/>
+                  <path d="m13.5 7.5 3 3"/>
+                </svg>
+                <span id="btnEditThicknessText">Уточнить толщину вручную</span>
+              </button>
+              <button class="btn btn--ghost btn--compact" id="btnAutoThickness" type="button" hidden>Вернуть авто</button>
+            </div>
+            <form class="book-edit" id="bookEditForm" hidden novalidate>
+              <label for="bookThicknessInput">Толщина корешка, см</label>
+              <div class="book-edit-row">
+                <input id="bookThicknessInput" type="number" inputmode="decimal" min="0.01" max="100" step="0.01" autocomplete="off" placeholder="например, 2,45">
+                <button class="btn btn--primary btn--compact" id="btnApplyThickness" type="submit">Применить</button>
+                <button class="btn btn--ghost btn--compact" id="btnCancelThickness" type="button">Отмена</button>
+              </div>
+              <p class="book-edit-hint" id="bookEditHint" aria-live="polite">От 0,01 до 100 см. Вердикт по полке пересчитается.</p>
+            </form>
           </div>
           <p class="book-summary" id="bookSummary"></p>
           <div class="verdict verdict--idle" id="bookVerdict" role="status" aria-live="polite">
@@ -336,7 +382,7 @@
           <ul class="advice-list advice-list--compact" id="bookAdvice"></ul>
         </div>
 
-        <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — она зависит от типа бумаги. Сервис оценивает именно толщину и свободное место.</p>
+        <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — она зависит от типа бумаги. Сервис оценивает именно толщину и свободное место. Если ИИ ошибся с толщиной, нажмите «Уточнить толщину вручную» — вердикт по полке пересчитается.</p>
       </section>
     </div>
   </main>
