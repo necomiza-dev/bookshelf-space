@@ -28,6 +28,11 @@
     themeToggle: $('themeToggle'),
     themeToggleText: $('themeToggleText'),
 
+    shelfUploadSummary: $('shelfUploadSummary'),
+    canvasSummary: $('canvasSummary'),
+    resultsSummary: $('resultsSummary'),
+    newBookSummary: $('newBookSummary'),
+
     shelfDrop: $('shelfDrop'),
     shelfInput: $('shelfInput'),
     shelfDropTitle: $('shelfDropTitle'),
@@ -57,6 +62,7 @@
     scaleLine: $('scaleLine'),
     resultWarnings: $('resultWarnings'),
     statWidth: $('statWidth'),
+    statWidthFlag: $('statWidthFlag'),
     statOccupied: $('statOccupied'),
     statFree: $('statFree'),
     statBook: $('statBook'),
@@ -64,6 +70,13 @@
     bookCount: $('bookCount'),
     bookChips: $('bookChips'),
     adviceList: $('adviceList'),
+
+    shelfWidthBox: $('shelfWidthBox'),
+    shelfWidthCurrent: $('shelfWidthCurrent'),
+    manualShelfWidth: $('manualShelfWidth'),
+    btnApplyShelfWidth: $('btnApplyShelfWidth'),
+    btnAutoShelfWidth: $('btnAutoShelfWidth'),
+    shelfWidthHint: $('shelfWidthHint'),
 
     bookDrop: $('bookDrop'),
     bookInput: $('bookInput'),
@@ -84,9 +97,12 @@
     bookBusy: $('bookBusy'),
     bookBusyLabel: $('bookBusyLabel'),
     bookPickNote: $('bookPickNote'),
+    bookNumberLabel: $('bookNumberLabel'),
     bookThickness: $('bookThickness'),
     bookManualBadge: $('bookManualBadge'),
     bookManualNote: $('bookManualNote'),
+    bookListWrap: $('bookListWrap'),
+    bookList: $('bookList'),
     bookEditActions: $('bookEditActions'),
     btnEditThickness: $('btnEditThickness'),
     btnEditThicknessText: $('btnEditThicknessText'),
@@ -123,6 +139,8 @@
     result: null,
     resultKey: null,
     selectedShelf: 0,
+    manualWidths: [],     // ручные длины полок (см) параллельно completeLines(); null — авто
+    widthError: '',       // ошибка поля ручной длины полки
     lastError: null,      // {key, message}
     shelfSeq: 0,
     shelfAbort: null,
@@ -139,8 +157,8 @@
     bookRotation: 0,          // 0 / 90 / 180 / 270 — по часовой стрелке
     bookRotating: false,      // идёт подготовка повёрнутого файла
     bookRotateSeq: 0,         // защита от устаревших асинхронных поворотов
-    bookManualThickness: null, // ручная толщина, см; null — авто-оценка ИИ
-    bookManualPoints: null,    // {a:{x,y}, b:{x,y}} — замер по двум точкам на фото (0..1)
+    bookSelected: null,       // номер выбранного корешка на фото новой книги (с 1); null — выбрать основной
+    bookOverrides: {},        // { [bookIndex]: { thickness: number|null, points: {a,b}|null } }
     bookPointMode: false,      // на фото выбираются две точки для замера толщины
     bookPointA: null,          // первая точка замера (0..1), ждём вторую
     bookPointError: '',        // ошибка замера по точкам (подсказка под фото)
@@ -275,12 +293,21 @@
     return state.lines.filter((line) => line.a && line.b);
   }
 
-  /** Ключ текущего запроса: линии + параметры калибровки. */
+  /** Ручные длины полок, выровненные по completeLines(): null — автоматический расчёт. */
+  function manualWidthsForLines() {
+    return completeLines().map((_, index) => {
+      const value = state.manualWidths[index];
+      return value == null ? null : round2(value);
+    });
+  }
+
+  /** Ключ текущего запроса: линии + параметры калибровки + ручные длины полок. */
   function currentKey() {
     const lines = completeLines()
       .map((l) => [l.a.x, l.a.y, l.b.x, l.b.y].map((v) => v.toFixed(4)).join(','))
       .join(';');
-    return `${lines}|${state.refCm ?? ''}|${state.manualScale ?? ''}`;
+    const widths = manualWidthsForLines().map((v) => (v == null ? '' : v)).join(',');
+    return `${lines}|${state.refCm ?? ''}|${state.manualScale ?? ''}|${widths}`;
   }
 
   function freshShelf() {
@@ -361,9 +388,9 @@
     ctx.closePath();
   }
 
-  function drawTag(ctx, text, x, y, tokens, place, view) {
+  function drawTag(ctx, text, x, y, tokens, place, view, avoid) {
     const bounds = view || state.view;
-    if (!bounds) return;
+    if (!bounds) return false;
     ctx.save();
     ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
     const padX = 6;
@@ -378,6 +405,22 @@
     const maxTop = Math.max(4, bounds.h - tagH - 4);
     left = Math.min(Math.max(4, left), maxLeft);
     top = Math.min(Math.max(4, top), maxTop);
+    if (avoid) {
+      const gap = 3;
+      const rect = { left, top, right: left + tagW, bottom: top + tagH };
+      for (const other of avoid) {
+        if (
+          rect.left < other.right + gap &&
+          rect.right > other.left - gap &&
+          rect.top < other.bottom + gap &&
+          rect.bottom > other.top - gap
+        ) {
+          ctx.restore();
+          return false;
+        }
+      }
+      avoid.push(rect);
+    }
     roundRectPath(ctx, left, top, tagW, tagH, 6);
     ctx.fillStyle = tokens.photoScrim;
     ctx.fill();
@@ -386,6 +429,7 @@
     ctx.textBaseline = 'middle';
     ctx.fillText(text, left + padX, top + tagH / 2 + 0.5);
     ctx.restore();
+    return true;
   }
 
   function drawSegment(ctx, a, b, color, casing, width) {
@@ -553,6 +597,13 @@
   // Канвас новой книги: фото с рамками; в режиме замера — выбор двух точек
   // ------------------------------------------------------------------ //
 
+  function setBookStageRatio(img) {
+    if (!dom.bookStage || !img) return;
+    const w = img.naturalWidth || 3;
+    const h = img.naturalHeight || 4;
+    dom.bookStage.style.setProperty('--book-ratio', String(w / h));
+  }
+
   function resizeBookCanvas() {
     const canvas = dom.bookCanvas;
     if (!canvas) return;
@@ -618,29 +669,62 @@
     const normToCss = (p) => ({ x: r.x + p.x * r.w, y: r.y + p.y * r.h });
     const picking = state.bookPointMode;
 
-    // Корешок новой книги: пока идёт выбор двух точек, рамки корешка скрываем,
-    // чтобы не отвлекали. После замера по точкам вместо рамки ИИ показываем
-    // отрезок A–B с маркерами и толщину; иначе — сплошная рамка Teal.
-    const manualPoints = state.bookManualPoints;
-    const bookBox = data.book && data.book.bbox;
+    // Корешки на фото: выбранный — яркой рамкой Teal, остальные — приглушённо.
+    // Пока идёт выбор двух точек, рамки скрываем, чтобы не отвлекали.
+    const books = Array.isArray(data.books) && data.books.length
+      ? data.books
+      : (data.book ? [data.book] : []);
+    const selected = books.find((item) => item.index === state.bookSelected) || books[0] || null;
+    const selectedIndex = selected ? selected.index : null;
+    const multiple = books.length > 1;
+    const selectedAuto = selectedIndex != null ? autoBookThickness(selectedIndex) : data.thickness_cm;
+    const selectedEffective = selectedIndex != null ? effectiveBookThickness(selectedIndex) : data.thickness_cm;
+    const selectedManual = selectedIndex != null ? bookThicknessIsManual(selectedIndex) : false;
+    // После замера по точкам вместо рамки выбранного корешка показываем отрезок A–B.
+    const selectedOverride = selectedIndex != null ? bookOverride(selectedIndex) : null;
+    const manualPoints = selectedOverride && selectedOverride.points ? selectedOverride.points : null;
+
+    if (!picking) {
+      // Подписи соседних корешков не должны налезать друг на друга: если полная
+      // подпись с толщиной не помещается, пробуем короткий номер, иначе пропускаем.
+      const tagRects = [];
+      for (const item of books) {
+        if (!item || !Array.isArray(item.bbox) || item.bbox.length !== 4) continue;
+        if (selected && item.index === selected.index) continue;
+        const box = boxFromBbox(item.bbox);
+        ctx.save();
+        ctx.strokeStyle = tokens.teal;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
+        ctx.restore();
+        const full = `№${item.index} · ${fmtCm(item.thickness_cm)} см`;
+        const placed = drawTag(ctx, full, box.x + box.w / 2, box.y - 3, tokens, 'below', view, tagRects);
+        if (!placed) {
+          drawTag(ctx, `№${item.index}`, box.x + box.w / 2, box.y - 3, tokens, 'below', view, tagRects);
+        }
+      }
+    }
+
+    const selectedLabelPrefix = multiple && selected ? `Книга ${selected.index} · ` : 'корешок · ';
     if (!picking && manualPoints && manualPoints.a && manualPoints.b) {
       const a = normToCss(manualPoints.a);
       const b = normToCss(manualPoints.b);
       drawSegment(ctx, a, b, tokens.teal, tokens.photoScrim, 3);
       drawMarker(ctx, a, 'A', tokens.gold, tokens, 9);
       drawMarker(ctx, b, 'B', tokens.teal, tokens, 9);
-      const label = `корешок · ${fmtCm(effectiveBookThickness())} см · вручную`;
+      const label = `${selectedLabelPrefix}${fmtCm(selectedEffective)} см · вручную`;
       drawTag(ctx, label, (a.x + b.x) / 2, Math.max(a.y, b.y) + 8, tokens, 'under', view);
-    } else if (!picking && Array.isArray(bookBox) && bookBox.length === 4) {
-      const box = boxFromBbox(bookBox);
+    } else if (!picking && selected && Array.isArray(selected.bbox) && selected.bbox.length === 4) {
+      const box = boxFromBbox(selected.bbox);
       ctx.save();
       ctx.strokeStyle = tokens.teal;
       ctx.lineWidth = 2.2;
       ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
       ctx.restore();
-      const label = bookThicknessIsManual()
-        ? `корешок · ${fmtCm(effectiveBookThickness())} см · вручную`
-        : `корешок · ${fmtCm(data.thickness_cm)} см`;
+      const label = selectedManual
+        ? `${selectedLabelPrefix}${fmtCm(selectedEffective)} см · вручную`
+        : `${selectedLabelPrefix}${fmtCm(selectedAuto)} см`;
       drawTag(
         ctx,
         label,
@@ -870,7 +954,7 @@
   function baseHint() {
     const complete = completeLines();
     if (!state.img) {
-      return 'Сначала загрузите фото полки — затем коснитесь изображения в двух местах, чтобы задать границу полки.';
+      return 'Загрузите фото полки, затем коснитесь изображения в двух местах — граница полки.';
     }
     if (state.active >= 0) {
       const line = state.lines[state.active];
@@ -880,9 +964,9 @@
       return `Полка ${state.active + 1}: коснитесь второй точки (B) — линия пройдёт от A до B.`;
     }
     if (!complete.length) {
-      return 'Коснитесь изображения в двух местах, чтобы задать границу полки: первое касание — точка A, второе — точка B. Линия идёт по нижней кромке корешков.';
+      return 'Коснитесь двух мест на фото: A и B — граница полки по нижней кромке корешков.';
     }
-    return `Линий готово: ${complete.length}. Коснитесь изображения ещё раз, чтобы добавить следующую полку, или нажмите «Сбросить линию».`;
+    return `Линий готово: ${complete.length}. Коснитесь фото, чтобы добавить ещё полку, или нажмите «Сбросить линию».`;
   }
 
   function flashHint(text) {
@@ -930,6 +1014,8 @@
     state.shelfTimer = null;
 
     const complete = completeLines();
+    state.manualWidths = state.manualWidths.slice(0, complete.length);
+    state.widthError = '';
     if (!complete.length) {
       // Линий не осталось — отменяем запросы и очищаем результат.
       if (state.shelfAbort) state.shelfAbort.abort();
@@ -940,6 +1026,7 @@
       state.resultKey = null;
       state.lastError = null;
       state.selectedShelf = 0;
+      state.manualWidths = [];
     } else if (currentKey() !== state.resultKey || state.lastError) {
       state.shelfTimer = window.setTimeout(() => {
         state.shelfTimer = null;
@@ -963,8 +1050,8 @@
   function updateCalibrationLabels() {
     const refText = state.refCm != null ? `${fmtCm(state.refCm)} см` : '—';
     const manualText = state.manualScale != null ? ` · вручную ${fmtCm(state.manualScale)} px/см` : '';
-    dom.calibSummary.textContent = `Эталон · ${refText}${manualText}`;
-    dom.bookRefNote.textContent = `Эталон: ${refText} · масштаб вручную: ${state.manualScale != null ? `${fmtCm(state.manualScale)} px/см` : 'авто'}`;
+    dom.calibSummary.textContent = `A4 · ${refText}${manualText}`;
+    dom.bookRefNote.textContent = `Лист A4: ${refText} · масштаб вручную: ${state.manualScale != null ? `${fmtCm(state.manualScale)} px/см` : 'авто'}`;
   }
 
   function onReferenceLengthChanged(commit) {
@@ -973,7 +1060,7 @@
     dom.refCm.toggleAttribute('aria-invalid', !valid && value !== null);
     if (!valid) {
       if (commit) {
-        toast('Длина эталона должна быть от 0,5 до 500 см — оставлено прежнее значение.');
+        toast('Выберите ориентацию листа A4: 21 см (портрет) или 29,7 см (альбом).');
         dom.refCm.value = String(state.refCm ?? 21);
         dom.refCm.removeAttribute('aria-invalid');
       }
@@ -1050,6 +1137,10 @@
     }))));
     if (state.refCm != null) form.append('reference_cm', String(state.refCm));
     if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
+    const widths = manualWidthsForLines();
+    if (widths.some((value) => value != null)) {
+      form.append('manual_shelf_widths_cm', JSON.stringify(widths));
+    }
 
     try {
       const response = await fetch(API_SHELF, { method: 'POST', body: form, signal: controller.signal });
@@ -1113,6 +1204,13 @@
       if (!response.ok) throw new ApiError(extractApiError(payload, response.status));
       state.book = payload;
       state.bookError = null;
+      const books = Array.isArray(payload.books) ? payload.books : (payload.book ? [payload.book] : []);
+      const primary = payload.book && payload.book.index != null
+        ? payload.book.index
+        : (books[0] ? books[0].index : 1);
+      if (!books.some((item) => item.index === state.bookSelected)) {
+        state.bookSelected = primary;
+      }
     } catch (error) {
       if (error && error.name === 'AbortError') return;
       if (seq !== state.bookSeq) return;
@@ -1176,6 +1274,8 @@
       state.resultKey = null;
       state.lastError = null;
       state.selectedShelf = 0;
+      state.manualWidths = [];
+      state.widthError = '';
       state.view = null;
 
       // Пропорции сцены — по фото (высота дополнительно ограничена в CSS).
@@ -1219,8 +1319,8 @@
       state.bookRotatedUrl = null;
       state.bookRotation = 0;
       state.bookRotating = false;
-      state.bookManualThickness = null;
-      state.bookManualPoints = null;
+      state.bookSelected = null;
+      state.bookOverrides = {};
       cancelBookPicking();
       bookPress = null;
       state.bookEditOpen = false;
@@ -1229,7 +1329,7 @@
       state.book = null;
       state.bookError = null;
       resetBookEditHint();
-      dom.bookStage.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      setBookStageRatio(img);
       dom.bookDropTitle.textContent = 'Заменить фото корешка';
       requestBook();
     };
@@ -1304,6 +1404,89 @@
     dom.canvasBusy.hidden = !pending;
     dom.lineHint.textContent = state.hintOverride || baseHint();
     updateCalibrationLabels();
+    updateCardSummaries();
+  }
+
+  // ------------------------------------------------------------------ //
+  // Сворачиваемые блоки и краткие сводки в заголовках
+  // ------------------------------------------------------------------ //
+
+  const CARDS_KEY = 'bookshelf.cards';
+
+  function readCardPrefs() {
+    try {
+      const raw = localStorage.getItem(CARDS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function setCardCollapsed(toggle, collapsed, persist) {
+    const body = document.getElementById(toggle.getAttribute('aria-controls'));
+    if (!body) return;
+    const card = toggle.closest('.card');
+    const title = card && card.querySelector('h2') ? card.querySelector('h2').textContent : '';
+    body.hidden = collapsed;
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    toggle.setAttribute('aria-label', `${collapsed ? 'Развернуть' : 'Свернуть'} блок «${title}»`);
+    toggle.title = collapsed ? 'Развернуть блок' : 'Свернуть блок';
+    if (card) card.classList.toggle('is-collapsed', collapsed);
+    if (!collapsed) {
+      window.requestAnimationFrame(() => {
+        resizeCanvas();
+        resizeBookCanvas();
+        scheduleDraw();
+      });
+    }
+    if (persist) {
+      const prefs = readCardPrefs();
+      prefs[toggle.id] = collapsed;
+      try {
+        localStorage.setItem(CARDS_KEY, JSON.stringify(prefs));
+      } catch (err) {
+        /* приватный режим — состояние блоков не запомнится */
+      }
+    }
+  }
+
+  function initCards() {
+    const prefs = readCardPrefs();
+    document.querySelectorAll('.card-toggle').forEach((toggle) => {
+      if (prefs[toggle.id] === true) setCardCollapsed(toggle, true, false);
+      toggle.addEventListener('click', () => {
+        const expanded = toggle.getAttribute('aria-expanded') !== 'false';
+        setCardCollapsed(toggle, expanded, true);
+      });
+    });
+  }
+
+  function updateCardSummaries() {
+    const img = state.img;
+    dom.shelfUploadSummary.textContent = state.shelfFile && img
+      ? `${img.naturalWidth}×${img.naturalHeight}`
+      : '';
+    const complete = completeLines();
+    dom.canvasSummary.textContent = img
+      ? (complete.length ? `Линий: ${complete.length}` : 'Линия не задана')
+      : '';
+
+    const fresh = freshShelf();
+    const pending = !!(state.shelfRequest && state.shelfRequest.key === currentKey());
+    dom.resultsSummary.textContent = fresh
+      ? `Свободно ${fmtCm(fresh.shelf.free_cm)} см`
+      : (pending ? 'Считаем…' : '');
+
+    const ready = !!state.book && !state.bookBusy && !state.bookError;
+    if (ready) {
+      const idx = selectedBookIndex();
+      const thickness = effectiveBookThickness(idx);
+      const prefix = bookIsMultiple() ? `Кн. ${idx} · ` : '';
+      dom.newBookSummary.textContent = thickness != null ? `${prefix}${fmtCm(thickness)} см` : '';
+    } else {
+      dom.newBookSummary.textContent = state.bookBusy || state.bookRotating ? 'Измеряем…' : '';
+    }
   }
 
   function setVerdict(container, kind, title, detail) {
@@ -1315,22 +1498,78 @@
     if (detailEl) detailEl.textContent = detail;
   }
 
-  /** Толщина новой книги, которая участвует в расчёте: ручная или авто от ИИ. */
-  function effectiveBookThickness() {
-    if (state.bookManualThickness != null) return round2(state.bookManualThickness);
+  /** Все корешки с фото новой книги (для старых ответов без books — один основной). */
+  function bookList() {
+    if (!state.book) return [];
+    if (Array.isArray(state.book.books) && state.book.books.length) return state.book.books;
+    return state.book.book ? [state.book.book] : [];
+  }
+
+  function bookByIndex(index) {
+    return bookList().find((item) => item.index === index) || null;
+  }
+
+  function selectedBook() {
+    return bookByIndex(state.bookSelected) || bookList()[0] || null;
+  }
+
+  function selectedBookIndex() {
+    const book = selectedBook();
+    return book ? book.index : null;
+  }
+
+  function bookOverride(index) {
+    if (index == null) return null;
+    return state.bookOverrides[String(index)] || null;
+  }
+
+  function setBookOverride(index, patch) {
+    if (index == null) return;
+    const key = String(index);
+    const previous = state.bookOverrides[key] || { thickness: null, points: null };
+    state.bookOverrides[key] = Object.assign({}, previous, patch || {});
+  }
+
+  /** Авто-оценка ИИ для указанного (по умолчанию выбранного) корешка. */
+  function autoBookThickness(index) {
+    const idx = index != null ? index : selectedBookIndex();
+    const book = bookByIndex(idx);
+    if (book && Number.isFinite(Number(book.thickness_cm))) return round2(book.thickness_cm);
     if (state.book && Number.isFinite(Number(state.book.thickness_cm))) {
       return round2(state.book.thickness_cm);
     }
     return null;
   }
 
-  function bookThicknessIsManual() {
-    return state.bookManualThickness != null;
+  /** Толщина корешка, которая участвует в расчёте: ручная или авто от ИИ. */
+  function effectiveBookThickness(index) {
+    const idx = index != null ? index : selectedBookIndex();
+    if (idx == null) return null;
+    const override = bookOverride(idx);
+    if (override && override.thickness != null) return round2(override.thickness);
+    return autoBookThickness(idx);
+  }
+
+  function bookThicknessIsManual(index) {
+    const idx = index != null ? index : selectedBookIndex();
+    const override = bookOverride(idx);
+    return !!(override && override.thickness != null);
+  }
+
+  function selectedBookPoints() {
+    const idx = selectedBookIndex();
+    const override = bookOverride(idx);
+    return override && override.points ? override.points : null;
+  }
+
+  function bookIsMultiple() {
+    return bookList().length > 1;
   }
 
   /** Вердикт для книги по конкретной полке (округление до 0,01 см — как на сервере). */
-  function computeVerdict(shelf, shelfIndex) {
-    const thickness = effectiveBookThickness();
+  function computeVerdict(shelf, shelfIndex, bookIndex) {
+    const idx = bookIndex != null ? bookIndex : selectedBookIndex();
+    const thickness = effectiveBookThickness(idx);
     if (thickness == null) return null;
     const free = round2(Math.max(0, shelf.free_cm));
     const fits = thickness <= free;
@@ -1339,7 +1578,8 @@
       thickness,
       free,
       shelfIndex,
-      manual: bookThicknessIsManual(),
+      bookIndex: idx,
+      manual: bookThicknessIsManual(idx),
       shortage: fits ? 0 : round2(thickness - free),
     };
   }
@@ -1360,19 +1600,20 @@
       );
       return;
     }
+    const prefix = bookIsMultiple() ? `Книга ${v.bookIndex}: ` : '';
     if (v.fits) {
       setVerdict(
         dom.fitBanner,
         'fit',
-        'Поместится',
-        `Толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} ≤ ${fmtCm(v.free)} см свободного места на полке ${shelfIndex + 1}.`
+        bookIsMultiple() ? `Книга ${v.bookIndex} поместится` : 'Поместится',
+        `${prefix}толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} ≤ ${fmtCm(v.free)} см свободного места на полке ${shelfIndex + 1}.`
       );
     } else {
       setVerdict(
         dom.fitBanner,
         'nofit',
-        'Не поместится',
-        `Толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} больше свободного места (${fmtCm(v.free)} см) на полке ${shelfIndex + 1}. Не хватает ${fmtCm(v.shortage)} см — освободите место или выберите другую полку.`
+        bookIsMultiple() ? `Книга ${v.bookIndex} не поместится` : 'Не поместится',
+        `${prefix}толщина ${fmtCm(v.thickness)} см${manualSuffix(v)} больше свободного места (${fmtCm(v.free)} см) на полке ${shelfIndex + 1}. Не хватает ${fmtCm(v.shortage)} см.`
       );
     }
   }
@@ -1416,9 +1657,76 @@
   function describeReference(reference, tolerancePx) {
     const band = `Полоса захвата книг: ±${fmt0(tolerancePx)} px от линии.`;
     if (reference.found) {
-      return `Эталон: рамка ${fmt0(reference.width_px)} px ≈ ${fmtCm(reference.known_cm)} см · уверенность ${Math.round(reference.confidence * 100)}% · масштаб ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+      return `Лист A4: рамка ${fmt0(reference.width_px)} px ≈ ${fmtCm(reference.known_cm)} см · уверенность ${Math.round(reference.confidence * 100)}% · масштаб ${fmt2(reference.px_per_cm)} px/см. ${band}`;
     }
-    return `Эталон не найден — использован масштаб вручную: ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+    return `Лист A4 не найден — масштаб вручную: ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+  }
+
+  const SHELF_WIDTH_HINT = 'От 0,5 до 1000 см. Свободно = длина − занято.';
+
+  function shelfWidthHintText(shelf) {
+    if (state.widthError) return state.widthError;
+    if (shelf && shelf.width_source === 'manual') {
+      const scale = Number(state.result && state.result.reference_px_per_cm);
+      const auto = Number.isFinite(scale) && scale > 0 ? round2(shelf.width_px / scale) : null;
+      return auto != null
+        ? `Длина вручную: ${fmtCm(shelf.width_cm)} см (авто по фото ≈ ${fmtCm(auto)} см).`
+        : `Длина вручную: ${fmtCm(shelf.width_cm)} см.`;
+    }
+    return SHELF_WIDTH_HINT;
+  }
+
+  function renderShelfWidth(shelf) {
+    const manual = shelf.width_source === 'manual';
+    const manualValue = state.manualWidths[shelf.index];
+    if (document.activeElement !== dom.manualShelfWidth) {
+      dom.manualShelfWidth.value = manual && manualValue != null ? String(manualValue) : '';
+    }
+    dom.manualShelfWidth.removeAttribute('aria-invalid');
+    dom.statWidthFlag.hidden = !manual;
+    dom.shelfWidthCurrent.textContent = `${manual ? 'вручную' : 'авто'} · ${fmtCm(shelf.width_cm)} см`;
+    dom.btnAutoShelfWidth.hidden = !manual;
+    dom.shelfWidthHint.classList.toggle('is-error', !!state.widthError);
+    dom.shelfWidthHint.textContent = state.widthError || shelfWidthHintText(shelf);
+  }
+
+  function resetShelfWidthError() {
+    state.widthError = '';
+    dom.manualShelfWidth.removeAttribute('aria-invalid');
+    dom.shelfWidthHint.classList.remove('is-error');
+    dom.shelfWidthHint.textContent = SHELF_WIDTH_HINT;
+  }
+
+  function applyManualShelfWidth() {
+    const fresh = freshShelf();
+    if (!fresh) return;
+    const value = parseNumberInput(dom.manualShelfWidth.value);
+    const valid = value !== null && !Number.isNaN(value) && value >= 0.5 && value <= 1000;
+    if (!valid) {
+      state.widthError = value !== null && !Number.isNaN(value)
+        ? 'Длина полки должна быть от 0,5 до 1000 см.'
+        : 'Введите длину полки числом, например 80.';
+      dom.manualShelfWidth.setAttribute('aria-invalid', 'true');
+      dom.shelfWidthHint.classList.add('is-error');
+      dom.shelfWidthHint.textContent = state.widthError;
+      dom.manualShelfWidth.focus();
+      return;
+    }
+    state.widthError = '';
+    dom.manualShelfWidth.removeAttribute('aria-invalid');
+    dom.shelfWidthHint.classList.remove('is-error');
+    state.manualWidths[fresh.idx] = round2(value);
+    requestShelf();
+  }
+
+  function clearManualShelfWidth() {
+    const fresh = freshShelf();
+    if (!fresh) return;
+    state.widthError = '';
+    dom.manualShelfWidth.removeAttribute('aria-invalid');
+    dom.shelfWidthHint.classList.remove('is-error');
+    state.manualWidths[fresh.idx] = null;
+    requestShelf();
   }
 
   function renderResults() {
@@ -1451,6 +1759,7 @@
     if (!showBody) {
       dom.shelfTabs.hidden = true;
       dom.shelfTabs.replaceChildren();
+      dom.statWidthFlag.hidden = true;
       return;
     }
 
@@ -1471,6 +1780,10 @@
     dom.statFree.textContent = fmtCm(shelf.free_cm);
     const thickness = effectiveBookThickness();
     dom.statBook.textContent = thickness != null ? fmtCm(thickness) : '—';
+    if (dom.statBook.parentElement) {
+      dom.statBook.parentElement.classList.toggle('is-empty', thickness == null);
+    }
+    renderShelfWidth(shelf);
 
     renderFitBanner(shelf, idx);
 
@@ -1531,6 +1844,50 @@
     dom.bookFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(bytes)}${rot}`;
   }
 
+  /** Список «Книга 1/2…» с толщиной и вердиктом по выбранной полке. */
+  function renderBookList(freshData) {
+    const books = bookList();
+    const multiple = books.length > 1;
+    dom.bookListWrap.hidden = !multiple;
+    if (!multiple) {
+      dom.bookList.replaceChildren();
+      return;
+    }
+    const selectedIdx = selectedBookIndex();
+    const items = books.map((item) => {
+      const index = item.index;
+      const manual = bookThicknessIsManual(index);
+      const thickness = effectiveBookThickness(index);
+      const button = el('button', 'book-item');
+      button.type = 'button';
+      button.dataset.bookIndex = String(index);
+      button.setAttribute('aria-pressed', index === selectedIdx ? 'true' : 'false');
+      button.appendChild(el('span', 'book-item-name', `Книга ${index}`));
+      const value = el('span', 'book-item-value');
+      value.appendChild(document.createTextNode(`${fmtCm(thickness)} см`));
+      if (manual) value.appendChild(el('span', 'book-item-manual', 'вручную'));
+      button.appendChild(value);
+
+      const verdict = el('span', 'book-item-verdict');
+      if (freshData) {
+        const v = computeVerdict(freshData.shelf, freshData.idx, index);
+        if (v && v.fits) {
+          verdict.classList.add('book-item-verdict--fit');
+          verdict.textContent = 'Поместится';
+        } else if (v) {
+          verdict.classList.add('book-item-verdict--nofit');
+          verdict.textContent = `Не поместится · не хватает ${fmtCm(v.shortage)} см`;
+        }
+      } else {
+        verdict.classList.add('book-item-verdict--idle');
+        verdict.textContent = 'Нет полки для проверки';
+      }
+      button.appendChild(verdict);
+      return button;
+    });
+    dom.bookList.replaceChildren(...items);
+  }
+
   function renderBook() {
     const busy = state.bookBusy;
     const error = state.bookError;
@@ -1562,15 +1919,29 @@
       resizeBookCanvas();
       window.requestAnimationFrame(resizeBookCanvas);
     }
-    if (!ready) return;
+    if (!ready) {
+      dom.bookListWrap.hidden = true;
+      dom.bookList.replaceChildren();
+      updateCardSummaries();
+      return;
+    }
 
-    const manual = bookThicknessIsManual();
-    const thickness = effectiveBookThickness();
-    dom.bookThickness.textContent = fmtCm(thickness);
+    const books = bookList();
+    if (!bookByIndex(state.bookSelected) && books.length) state.bookSelected = books[0].index;
+    const selected = selectedBook();
+    const selectedIdx = selectedBookIndex();
+    const multiple = books.length > 1;
+    const manual = bookThicknessIsManual(selectedIdx);
+    const thickness = effectiveBookThickness(selectedIdx);
+    const auto = autoBookThickness(selectedIdx);
+    dom.bookNumberLabel.textContent = multiple && selected
+      ? `Толщина корешка · Книга ${selected.index}`
+      : 'Толщина корешка';
+    dom.bookThickness.textContent = thickness != null ? fmtCm(thickness) : '—';
     dom.bookManualBadge.hidden = !manual;
     dom.bookManualNote.hidden = !manual;
     dom.bookManualNote.textContent = manual
-      ? `Авто-оценка ИИ: ${fmtCm(book.thickness_cm)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
+      ? `Авто-оценка ИИ: ${fmtCm(auto)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
       : '';
     dom.bookEditActions.hidden = state.bookEditOpen;
     dom.btnAutoThickness.hidden = !manual;
@@ -1580,23 +1951,32 @@
 
     const ref = book.reference;
     const refText = ref.found
-      ? `эталон ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
-      : 'масштаб вручную, эталон не найден';
+      ? `лист A4 ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
+      : 'масштаб вручную, A4 не найден';
+    const selectedConf = selected
+      ? Math.round(selected.confidence * 100)
+      : Math.round(book.book.confidence * 100);
+    const bookNote = multiple && selected ? `Книга ${selected.index}: ` : '';
     const autoNote = manual ? ` Толщина вручную: ${fmtCm(thickness)} см.` : '';
-    dom.bookSummary.textContent = `Масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность корешка ${Math.round(book.book.confidence * 100)}%.${autoNote}`;
+    dom.bookSummary.textContent = `${bookNote}масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность ${selectedConf}%.${autoNote}`;
 
     renderWarnings(dom.bookWarnings, book.warnings);
-    // Совет API о толщине относится к авто-оценке; при ручной правке показываем
-    // актуальное значение, чтобы список советов не противоречил числу выше.
+    // Совет API о толщине относится к основному корешку; показываем значение
+    // выбранной книги, чтобы список советов не противоречил числу выше.
     const advice = book.advice.map((text) => {
-      if (manual && /^Толщина выбранного корешка/i.test(text)) {
-        return `Толщина указана вручную: ${fmtCm(thickness)} см (авто-оценка ИИ: ${fmtCm(book.thickness_cm)} см).`;
+      if (/^Толщина выбранного корешка/i.test(text)) {
+        const label = multiple && selected ? `Книга ${selected.index}` : 'Выбранный корешок';
+        return manual
+          ? `${label}: толщина вручную ${fmtCm(thickness)} см (авто-оценка ИИ: ${fmtCm(auto)} см).`
+          : `${label}: толщина ${fmtCm(auto)} см.`;
       }
       return text;
     });
     dom.bookAdvice.replaceChildren(...advice.map((text) => el('li', null, text)));
 
     const freshData = freshShelf();
+    renderBookList(freshData);
+    updateCardSummaries();
     if (!freshData) {
       setVerdict(
         dom.bookVerdict,
@@ -1606,20 +1986,25 @@
       );
       return;
     }
-    const v = computeVerdict(freshData.shelf, freshData.idx);
+    const v = computeVerdict(freshData.shelf, freshData.idx, selectedIdx);
+    const prefix = multiple && selected ? `Книга ${selected.index}: ` : '';
     if (v.fits) {
       setVerdict(
         dom.bookVerdict,
         'fit',
-        `Поместится на полке ${freshData.idx + 1}`,
-        `Свободно ${fmtCm(v.free)} см ≥ толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}.`
+        multiple && selected
+          ? `Книга ${selected.index} поместится на полке ${freshData.idx + 1}`
+          : `Поместится на полке ${freshData.idx + 1}`,
+        `${prefix}свободно ${fmtCm(v.free)} см ≥ толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}.`
       );
     } else {
       setVerdict(
         dom.bookVerdict,
         'nofit',
-        `Не поместится на полке ${freshData.idx + 1}`,
-        `Свободно ${fmtCm(v.free)} см < толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}. Не хватает ${fmtCm(v.shortage)} см — освободите место или выберите другую полку.`
+        multiple && selected
+          ? `Книга ${selected.index} не поместится на полке ${freshData.idx + 1}`
+          : `Не поместится на полке ${freshData.idx + 1}`,
+        `${prefix}свободно ${fmtCm(v.free)} см < толщина ${fmtCm(v.thickness)} см${manualSuffix(v)}. Не хватает ${fmtCm(v.shortage)} см — освободите место или выберите другую полку.`
       );
     }
   }
@@ -1674,27 +2059,33 @@
       dom.bookThicknessInput.focus();
       return;
     }
+    const index = selectedBookIndex();
+    if (index == null) return;
     const manual = round2(value);
     cancelBookPicking();
-    state.bookManualPoints = null;
-    state.bookManualThickness = manual;
+    setBookOverride(index, { thickness: manual, points: null });
     state.bookEditOpen = false;
     resetBookEditHint();
     renderAll();
     dom.btnEditThickness.focus();
-    toast(`Толщина уточнена вручную: ${fmtCm(manual)} см.`);
+    toast(`${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина уточнена вручную: ${fmtCm(manual)} см.`);
   }
 
   function clearManualThickness() {
-    if ((state.bookManualThickness == null && !state.bookManualPoints) || state.bookBusy) return;
+    const index = selectedBookIndex();
+    const override = bookOverride(index);
+    if (!override || (override.thickness == null && !override.points) || state.bookBusy) return;
     cancelBookPicking();
-    state.bookManualPoints = null;
-    state.bookManualThickness = null;
+    setBookOverride(index, { thickness: null, points: null });
     state.bookEditOpen = false;
     resetBookEditHint();
     renderAll();
     dom.btnEditThickness.focus();
-    toast(state.book ? `Возвращена авто-оценка ИИ: ${fmtCm(state.book.thickness_cm)} см.` : 'Возвращена авто-оценка ИИ.');
+    const auto = autoBookThickness(index);
+    const prefix = bookIsMultiple() && index != null ? `Книга ${index}: ` : '';
+    toast(auto != null
+      ? `${prefix}возвращена авто-оценка ИИ: ${fmtCm(auto)} см.`
+      : 'Возвращена авто-оценка ИИ.');
   }
 
   // ------------------------------------------------------------------ //
@@ -1718,10 +2109,11 @@
   function bookPickDefaultNote() {
     const scale = bookScaleForPick();
     const scaleText = scale ? ` Масштаб: ${fmt2(scale)} px/см.` : '';
+    const prefix = bookIsMultiple() && selectedBook() ? `Книга ${selectedBookIndex()}: ` : '';
     if (state.bookPointA) {
-      return `Первая точка отмечена. Коснитесь второй границы корешка — толщина посчитается по расстоянию между точками.${scaleText}`;
+      return `${prefix}первая точка отмечена. Коснитесь второй границы корешка — толщина посчитается по расстоянию между точками.${scaleText}`;
     }
-    return `Коснитесь двух точек на границах корешка новой книги (слева и справа) — по расстоянию между ними посчитается толщина.${scaleText}`;
+    return `${prefix}коснитесь двух точек на границах корешка (слева и справа) — по расстоянию между ними посчитается толщина.${scaleText}`;
   }
 
   function bookPickText() {
@@ -1793,8 +2185,12 @@
       scheduleDraw();
       return;
     }
-    state.bookManualPoints = { a: { x: a.x, y: a.y }, b: { x: point.x, y: point.y } };
-    state.bookManualThickness = thickness;
+    const index = selectedBookIndex();
+    if (index == null) return;
+    setBookOverride(index, {
+      thickness,
+      points: { a: { x: a.x, y: a.y }, b: { x: point.x, y: point.y } },
+    });
     state.bookPointMode = false;
     state.bookPointA = null;
     state.bookPointError = '';
@@ -1802,7 +2198,23 @@
     resetBookEditHint();
     renderAll();
     dom.btnEditThickness.focus();
-    toast(`Толщина по двум точкам: ${fmtCm(thickness)} см.`);
+    toast(`${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина по двум точкам: ${fmtCm(thickness)} см.`);
+  }
+
+  /** Выбрать книгу в списке «Книги на фото» (толщина, ручные правки и вердикт — для неё). */
+  function selectBook(index) {
+    if (!state.book || state.bookBusy || index === state.bookSelected) return;
+    if (!bookByIndex(index)) return;
+    if (state.bookPointMode || state.bookEditOpen) {
+      cancelBookPicking();
+      state.bookEditOpen = false;
+      resetBookEditHint();
+    }
+    state.bookSelected = index;
+    renderBook();
+    renderResults();
+    renderControls();
+    scheduleDraw();
   }
 
   /** Перевести нормированную точку на фото при повороте на delta (по часовой стрелке). */
@@ -1919,19 +2331,23 @@
     state.bookImg = nextImg;
     state.bookFile = nextFile;
     state.bookRotatedUrl = rotation === 0 ? null : nextUrl;
-    // Точки ручного замера толщины переносятся вместе с повёрнутым фото.
-    if (state.bookManualPoints && state.bookManualPoints.a && state.bookManualPoints.b) {
-      state.bookManualPoints = {
-        a: rotateNormalizedPoint(state.bookManualPoints.a, pointDelta),
-        b: rotateNormalizedPoint(state.bookManualPoints.b, pointDelta),
-      };
+    // Точки ручного замера толщины всех книг переносятся вместе с повёрнутым фото.
+    for (const key of Object.keys(state.bookOverrides)) {
+      const override = state.bookOverrides[key];
+      if (!override || !override.points || !override.points.a || !override.points.b) continue;
+      state.bookOverrides[key] = Object.assign({}, override, {
+        points: {
+          a: rotateNormalizedPoint(override.points.a, pointDelta),
+          b: rotateNormalizedPoint(override.points.b, pointDelta),
+        },
+      });
     }
     // Старый результат относится к прежней ориентации — сбрасываем его.
     state.book = null;
     state.bookError = null;
     state.bookEditOpen = false;
     resetBookEditHint();
-    dom.bookStage.style.aspectRatio = `${nextImg.naturalWidth} / ${nextImg.naturalHeight}`;
+    setBookStageRatio(nextImg);
     if (previousRotatedUrl && previousRotatedUrl !== state.bookRotatedUrl) {
       URL.revokeObjectURL(previousRotatedUrl);
     }
@@ -1955,6 +2371,7 @@
     const next = Math.min(Math.max(0, index), shelves.length - 1);
     if (next === state.selectedShelf) return;
     state.selectedShelf = next;
+    resetShelfWidthError();
     renderResults();
     renderBook();
     renderControls();
@@ -1979,6 +2396,26 @@
     dom.btnCancelThickness.addEventListener('click', () => closeBookEdit({ refocus: true }));
     dom.btnAutoThickness.addEventListener('click', clearManualThickness);
     dom.btnPickThickness.addEventListener('click', onPickThicknessClick);
+    dom.bookList.addEventListener('click', (event) => {
+      const item = event.target.closest ? event.target.closest('.book-item') : null;
+      if (item) selectBook(Number(item.dataset.bookIndex));
+    });
+
+    // Ручная длина полки
+    dom.btnApplyShelfWidth.addEventListener('click', applyManualShelfWidth);
+    dom.btnAutoShelfWidth.addEventListener('click', clearManualShelfWidth);
+    dom.manualShelfWidth.addEventListener('input', () => {
+      state.widthError = '';
+      dom.manualShelfWidth.removeAttribute('aria-invalid');
+      dom.shelfWidthHint.classList.remove('is-error');
+      const fresh = freshShelf();
+      dom.shelfWidthHint.textContent = shelfWidthHintText(fresh ? fresh.shelf : null);
+    });
+    dom.manualShelfWidth.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      applyManualShelfWidth();
+    });
     dom.bookEditForm.addEventListener('submit', applyManualThickness);
     dom.bookThicknessInput.addEventListener('input', () => {
       resetBookEditHint();
@@ -2034,6 +2471,7 @@
 
   function init() {
     initTheme();
+    initCards();
     bindCanvas();
     bindEvents();
 

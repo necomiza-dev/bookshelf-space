@@ -63,40 +63,46 @@
         <header class="card-head">
           <span class="step" aria-hidden="true">01</span>
           <h2 id="shelfUploadTitle">Фото полки</h2>
+          <span class="card-summary" id="shelfUploadSummary"></span>
+          <button class="card-toggle" id="btnToggleShelfUpload" type="button" aria-expanded="true" aria-controls="shelfUploadBody" aria-label="Свернуть блок «Фото полки»" title="Свернуть блок">
+            <svg class="card-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </header>
 
-        <div class="banner" role="note">
-          <span class="banner-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
-              <path d="M4 20h16M4 20V9M4 14h7v6"/>
-              <path d="M5.5 11.5a6 6 0 0 1 4.5 2.2" stroke-dasharray="2 2.4"/>
-            </svg>
-          </span>
-          <p>Снимайте полку строго под прямым углом: камера параллельна плоскости корешков, не наклоняйте телефон. Эталон (A4 или линейка) положите в ту же плоскость, что и корешки.</p>
-        </div>
+        <div class="card-body" id="shelfUploadBody">
+          <div class="banner" role="note">
+            <span class="banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
+                <path d="M4 20h16M4 20V9M4 14h7v6"/>
+                <path d="M5.5 11.5a6 6 0 0 1 4.5 2.2" stroke-dasharray="2 2.4"/>
+              </svg>
+            </span>
+            <p>Снимайте полку строго под прямым углом: камера параллельна плоскости корешков, не наклоняйте телефон. Эталон (A4 или линейка) положите в ту же плоскость, что и корешки.</p>
+          </div>
 
-        <div class="checklist" role="group" aria-labelledby="frameChecklistTitle">
-          <p class="checklist-title" id="frameChecklistTitle">Правильный кадр</p>
-          <ul>
-            <li><span class="tick" aria-hidden="true"></span>Камера параллельна полке или корешку</li>
-            <li><span class="tick" aria-hidden="true"></span>Эталон в кадре и в той же плоскости</li>
-            <li><span class="tick" aria-hidden="true"></span>Нет сильного размытия</li>
-            <li><span class="tick" aria-hidden="true"></span>Корешки не перекрыты</li>
-          </ul>
-        </div>
+          <div class="checklist" role="group" aria-labelledby="frameChecklistTitle">
+            <p class="checklist-title" id="frameChecklistTitle">Правильный кадр</p>
+            <ul>
+              <li><span class="tick" aria-hidden="true"></span>Камера параллельна полке</li>
+              <li><span class="tick" aria-hidden="true"></span>Лист A4 в той же плоскости</li>
+              <li><span class="tick" aria-hidden="true"></span>Без размытия</li>
+              <li><span class="tick" aria-hidden="true"></span>Корешки не перекрыты</li>
+            </ul>
+          </div>
 
-        <div class="dropzone" id="shelfDrop" role="button" tabindex="0" aria-controls="shelfInput" aria-label="Загрузить фото полки: нажмите или перетащите файл">
-          <span class="dropzone-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
-              <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.6h4.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/>
-              <circle cx="12" cy="12.4" r="3.3"/>
-            </svg>
-          </span>
-          <span class="dropzone-title" id="shelfDropTitle">Перетащите фото полки или нажмите для выбора</span>
-          <span class="dropzone-sub">JPG, PNG или WEBP · до 20 МБ · на телефоне откроется камера или галерея</span>
+          <div class="dropzone" id="shelfDrop" role="button" tabindex="0" aria-controls="shelfInput" aria-label="Загрузить фото полки: нажмите или перетащите файл">
+            <span class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
+                <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.6h4.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/>
+                <circle cx="12" cy="12.4" r="3.3"/>
+              </svg>
+            </span>
+            <span class="dropzone-title" id="shelfDropTitle">Перетащите фото полки или нажмите для выбора</span>
+            <span class="dropzone-sub">JPG, PNG или WEBP · до 20 МБ</span>
+          </div>
+          <input class="visually-hidden" id="shelfInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
+          <p class="file-meta" id="shelfFileMeta" hidden></p>
         </div>
-        <input class="visually-hidden" id="shelfInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
-        <p class="file-meta" id="shelfFileMeta" hidden></p>
       </section>
 
       <!-- Блок 2. Канвас -->
@@ -104,76 +110,79 @@
         <header class="card-head">
           <span class="step" aria-hidden="true">02</span>
           <h2 id="canvasTitle">Граница полки</h2>
+          <span class="card-summary" id="canvasSummary"></span>
+          <button class="card-toggle" id="btnToggleCanvas" type="button" aria-expanded="true" aria-controls="canvasCardBody" aria-label="Свернуть блок «Граница полки»" title="Свернуть блок">
+            <svg class="card-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </header>
 
-        <p class="hint" id="lineHint" aria-live="polite">Сначала загрузите фото полки.</p>
+        <div class="card-body" id="canvasCardBody">
+          <p class="hint canvas-hint" id="lineHint" aria-live="polite">Сначала загрузите фото полки.</p>
 
-        <div class="canvas-stage" id="canvasStage" data-empty="true">
-          <canvas id="shelfCanvas" aria-label="Фото полки для разметки границы. Коснитесь изображения в двух местах, чтобы задать линию полки."></canvas>
-          <div class="canvas-placeholder" id="canvasPlaceholder">
-            <span class="placeholder-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="30" height="30" focusable="false">
-                <rect x="3.5" y="5" width="17" height="14" rx="2.5"/>
-                <circle cx="9" cy="10" r="1.6"/>
-                <path d="M4.5 16.5 9.5 12l3.5 3 3-2.4 4 3.9"/>
+          <div class="canvas-stage" id="canvasStage" data-empty="true">
+            <canvas id="shelfCanvas" aria-label="Фото полки для разметки границы. Коснитесь изображения в двух местах, чтобы задать линию полки."></canvas>
+            <div class="canvas-placeholder" id="canvasPlaceholder">
+              <span class="placeholder-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="30" height="30" focusable="false">
+                  <rect x="3.5" y="5" width="17" height="14" rx="2.5"/>
+                  <circle cx="9" cy="10" r="1.6"/>
+                  <path d="M4.5 16.5 9.5 12l3.5 3 3-2.4 4 3.9"/>
+                </svg>
+              </span>
+              <span class="placeholder-title">Здесь появится фото полки</span>
+              <span class="placeholder-sub">Два касания на фото — точки A и B — задают границу полки по нижней кромке корешков.</span>
+            </div>
+            <div class="canvas-busy" id="canvasBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span>Считаем…</div>
+          </div>
+
+          <div class="toolbar">
+            <button class="btn btn--primary" id="btnCalc" type="button" disabled>
+              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <rect x="5" y="3.5" width="14" height="17" rx="2.2"/>
+                <path d="M8.5 7.5h7M8.5 11.5h2M12 11.5h.01M15.5 11.5h.01M8.5 15h2M12 15h.01M15.5 15h.01M8.5 18h2M12 18h7"/>
               </svg>
-            </span>
-            <span class="placeholder-title">Здесь появится фото полки</span>
-            <span class="placeholder-sub">После загрузки коснитесь изображения в двух местах, чтобы задать границу полки: первое касание — точка A, второе — точка B.</span>
+              <span id="btnCalcText">Рассчитать</span>
+            </button>
+            <button class="btn btn--ghost" id="btnResetLine" type="button" disabled>
+              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5v4.6h4.6"/>
+              </svg>
+              Сбросить линию
+            </button>
+            <button class="btn btn--ghost" id="btnAddShelf" type="button" disabled>
+              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              Добавить ещё полку
+            </button>
           </div>
-          <div class="canvas-busy" id="canvasBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span>Считаем…</div>
-        </div>
 
-        <div class="toolbar">
-          <button class="btn btn--primary" id="btnCalc" type="button" disabled>
-            <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-              <rect x="5" y="3.5" width="14" height="17" rx="2.2"/>
-              <path d="M8.5 7.5h7M8.5 11.5h2M12 11.5h.01M15.5 11.5h.01M8.5 15h2M12 15h.01M15.5 15h.01M8.5 18h2M12 18h7"/>
-            </svg>
-            <span id="btnCalcText">Рассчитать</span>
-          </button>
-          <button class="btn btn--ghost" id="btnResetLine" type="button" disabled>
-            <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-              <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5v4.6h4.6"/>
-            </svg>
-            Сбросить линию
-          </button>
-          <button class="btn btn--ghost" id="btnAddShelf" type="button" disabled>
-            <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-              <path d="M12 5v14M5 12h14"/>
-            </svg>
-            Добавить ещё полку
-          </button>
-        </div>
-
-        <details class="calib" id="calibBox">
-          <summary>
-            <span class="calib-title">Эталон и масштаб</span>
-            <span class="calib-current" id="calibSummary">A4 / линейка · 21 см</span>
-          </summary>
-          <div class="calib-body">
-            <div class="field">
-              <label for="refCm">Длина эталона в кадре по горизонтали, см</label>
-              <input id="refCm" type="number" inputmode="decimal" min="0.5" max="500" step="0.1" value="21" list="refPresets" autocomplete="off">
-              <datalist id="refPresets">
-                <option value="21" label="A4 портрет — 21 см"></option>
-                <option value="29.7" label="A4 альбом — 29,7 см"></option>
-                <option value="30" label="Линейка 30 см"></option>
-                <option value="50" label="Линейка 50 см"></option>
-              </datalist>
+          <details class="calib" id="calibBox">
+            <summary>
+              <span class="calib-title">Эталон — лист A4</span>
+              <span class="calib-current" id="calibSummary">A4 · 21 см</span>
+            </summary>
+            <div class="calib-body">
+              <div class="field">
+                <label for="refCm">Ориентация листа A4 в кадре</label>
+                <select id="refCm" autocomplete="off">
+                  <option value="21">Портрет — ширина 21 см</option>
+                  <option value="29.7">Альбом — ширина 29,7 см</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="manualScale">Масштаб вручную, px/см <span class="field-opt">— если A4 не найден</span></label>
+                <input id="manualScale" type="number" inputmode="decimal" min="0.1" max="10000" step="0.01" placeholder="авто по листу A4" autocomplete="off">
+              </div>
+              <p class="hint hint--small">Эталон всегда лист A4: 21 см — портрет, 29,7 см — альбом. px/см = ширина рамки A4 (px) / длина (см). Ручной масштаб — только если A4 не найден.</p>
             </div>
-            <div class="field">
-              <label for="manualScale">Масштаб вручную, px/см <span class="field-opt">— только если эталон не найден</span></label>
-              <input id="manualScale" type="number" inputmode="decimal" min="0.1" max="10000" step="0.01" placeholder="авто по эталону" autocomplete="off">
-            </div>
-            <p class="hint hint--small">A4: 21 см — портретная ориентация, 29,7 см — альбомная. Линейка: её длина в кадре. Формула: px/см = ширина рамки эталона (px) / длина (см). Ручной масштаб используется, только когда эталон не найден.</p>
-          </div>
-        </details>
+          </details>
 
-        <label class="check" for="showBoxes">
-          <input id="showBoxes" type="checkbox" checked>
-          <span>Показывать рамки детекций на фото</span>
-        </label>
+          <label class="check" for="showBoxes">
+            <input id="showBoxes" type="checkbox" checked>
+            <span>Показывать рамки на фото</span>
+          </label>
+        </div>
       </section>
     </div>
 
@@ -186,84 +195,109 @@
           <span class="step" aria-hidden="true">03</span>
           <h2 id="resultsTitle">Результаты</h2>
           <span class="badge" id="scaleBadge" hidden>— px/см</span>
+          <span class="card-summary" id="resultsSummary"></span>
+          <button class="card-toggle" id="btnToggleResults" type="button" aria-expanded="true" aria-controls="resultsCardBody" aria-label="Свернуть блок «Результаты»" title="Свернуть блок">
+            <svg class="card-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </header>
 
-        <div class="state" id="resultsIdle">
-          <span class="state-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
-              <path d="M4 17.5h16M6.5 17.5V7M10 17.5V5.5M13.5 17.5V8M17 17.5V6.5"/>
-            </svg>
-          </span>
-          <p class="state-title">Здесь появится расчёт</p>
-          <p class="state-text">Загрузите фото полки и отметьте линию по нижней кромке корешков — ширина, занятое и свободное место посчитаются в сантиметрах.</p>
-        </div>
-
-        <div class="state" id="resultsLoading" hidden>
-          <span class="spinner" aria-hidden="true"></span>
-          <p class="state-title">Считаем по фото…</p>
-          <p class="state-text">YOLO26n ищет корешки и эталон. На медленном процессоре это может занять несколько секунд.</p>
-        </div>
-
-        <div class="state state--error" id="resultsError" hidden>
-          <span class="state-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
-              <path d="M12 4 3.2 19.5h17.6Z"/>
-              <path d="M12 9.5v4.6M12 16.9v.01"/>
-            </svg>
-          </span>
-          <p class="state-title">Не получилось посчитать</p>
-          <p class="state-text" id="resultsErrorText"></p>
-          <button class="btn btn--ghost" id="btnRetryShelf" type="button">Попробовать снова</button>
-        </div>
-
-        <div id="resultsBody" hidden>
-          <div class="tabs" id="shelfTabs" role="tablist" aria-label="Полки на фото" hidden></div>
-          <p class="scale-line" id="scaleLine"></p>
-          <div class="warnings" id="resultWarnings" hidden></div>
-
-          <div class="stat-grid">
-            <div class="stat">
-              <span class="stat-label">Ширина полки</span>
-              <span class="stat-value"><span id="statWidth">—</span><span class="unit">см</span></span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">Занято</span>
-              <span class="stat-value"><span id="statOccupied">—</span><span class="unit">см</span></span>
-            </div>
-            <div class="stat stat--free">
-              <span class="stat-label">Свободно</span>
-              <span class="stat-value"><span id="statFree">—</span><span class="unit">см</span></span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">Толщина новой книги</span>
-              <span class="stat-value"><span id="statBook">—</span><span class="unit">см</span></span>
-            </div>
+        <div class="card-body" id="resultsCardBody">
+          <div class="state" id="resultsIdle">
+            <span class="state-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
+                <path d="M4 17.5h16M6.5 17.5V7M10 17.5V5.5M13.5 17.5V8M17 17.5V6.5"/>
+              </svg>
+            </span>
+            <p class="state-title">Здесь появится расчёт</p>
+            <p class="state-text">Загрузите фото полки и отметьте линию по нижней кромке корешков.</p>
           </div>
 
-          <div class="verdict verdict--idle" id="fitBanner" role="status" aria-live="polite">
-            <span class="verdict-icon" aria-hidden="true">
-              <svg class="vi vi-idle" viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15.5H7.5A2.5 2.5 0 0 0 5 21Z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19M9.5 7.5h5.5M9.5 11h3.5"/></svg>
-              <svg class="vi vi-fit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/></svg>
-              <svg class="vi vi-nofit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
-            </span>
-            <span class="verdict-text">
-              <strong class="verdict-title">Проверка новой книги</strong>
-              <span class="verdict-detail">Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на полке.</span>
-            </span>
+          <div class="state" id="resultsLoading" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <p class="state-title">Считаем по фото…</p>
+            <p class="state-text">YOLO26n ищет корешки и лист A4.</p>
           </div>
 
-          <section class="books-block" aria-labelledby="booksTitle">
-            <div class="block-head">
+          <div class="state state--error" id="resultsError" hidden>
+            <span class="state-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" focusable="false">
+                <path d="M12 4 3.2 19.5h17.6Z"/>
+                <path d="M12 9.5v4.6M12 16.9v.01"/>
+              </svg>
+            </span>
+            <p class="state-title">Не получилось посчитать</p>
+            <p class="state-text" id="resultsErrorText"></p>
+            <button class="btn btn--ghost" id="btnRetryShelf" type="button">Попробовать снова</button>
+          </div>
+
+          <div id="resultsBody" hidden>
+            <div class="tabs" id="shelfTabs" role="tablist" aria-label="Полки на фото" hidden></div>
+            <p class="scale-line" id="scaleLine"></p>
+            <div class="warnings" id="resultWarnings" hidden></div>
+
+            <div class="stat-grid">
+              <div class="stat">
+                <span class="stat-label">Ширина полки <span class="stat-flag" id="statWidthFlag" hidden>вручную</span></span>
+                <span class="stat-value"><span id="statWidth">—</span><span class="unit">см</span></span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Занято</span>
+                <span class="stat-value"><span id="statOccupied">—</span><span class="unit">см</span></span>
+              </div>
+              <div class="stat stat--free">
+                <span class="stat-label">Свободно</span>
+                <span class="stat-value"><span id="statFree">—</span><span class="unit">см</span></span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Книг на полке</span>
+                <span class="stat-value"><span id="bookCount">—</span><span class="unit">шт.</span></span>
+              </div>
+              <div class="stat stat--wide">
+                <span class="stat-label">Толщина новой книги</span>
+                <span class="stat-value"><span id="statBook">—</span><span class="unit">см</span></span>
+              </div>
+            </div>
+
+            <details class="calib shelf-width" id="shelfWidthBox">
+              <summary>
+                <span class="calib-title">Длина полки вручную</span>
+                <span class="calib-current" id="shelfWidthCurrent">авто</span>
+              </summary>
+              <div class="calib-body">
+                <div class="field">
+                  <label for="manualShelfWidth">Длина полки, см <span class="field-opt">— если авто-расчёт неверен</span></label>
+                  <div class="book-edit-row shelf-width-row">
+                    <input id="manualShelfWidth" type="number" inputmode="decimal" min="0.5" max="1000" step="0.1" placeholder="авто" autocomplete="off">
+                    <button class="btn btn--ghost btn--compact" id="btnApplyShelfWidth" type="button">Применить</button>
+                    <button class="btn btn--ghost btn--compact" id="btnAutoShelfWidth" type="button" hidden>Вернуть авто</button>
+                  </div>
+                </div>
+                <p class="hint hint--small" id="shelfWidthHint" aria-live="polite">От 0,5 до 1000 см. Свободно = длина − занято.</p>
+              </div>
+            </details>
+
+            <div class="verdict verdict--idle" id="fitBanner" role="status" aria-live="polite">
+              <span class="verdict-icon" aria-hidden="true">
+                <svg class="vi vi-idle" viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15.5H7.5A2.5 2.5 0 0 0 5 21Z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19M9.5 7.5h5.5M9.5 11h3.5"/></svg>
+                <svg class="vi vi-fit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/></svg>
+                <svg class="vi vi-nofit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
+              </span>
+              <span class="verdict-text">
+                <strong class="verdict-title">Проверка новой книги</strong>
+                <span class="verdict-detail">Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на полке.</span>
+              </span>
+            </div>
+
+            <section class="books-block" aria-labelledby="booksTitle">
               <h3 id="booksTitle">Корешки на полке</h3>
-              <span class="count" id="bookCount"></span>
-            </div>
-            <div class="chips" id="bookChips"></div>
-          </section>
+              <div class="chips" id="bookChips"></div>
+            </section>
 
-          <section class="advice-block" aria-labelledby="adviceTitle">
-            <h3 id="adviceTitle">Подсказки</h3>
-            <ul class="advice-list" id="adviceList"></ul>
-          </section>
+            <section class="advice-block" aria-labelledby="adviceTitle">
+              <h3 id="adviceTitle">Подсказки</h3>
+              <ul class="advice-list" id="adviceList"></ul>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -272,126 +306,142 @@
         <header class="card-head">
           <span class="step" aria-hidden="true">04</span>
           <h2 id="bookTitle">Новая книга</h2>
+          <span class="card-summary" id="newBookSummary"></span>
+          <button class="card-toggle" id="btnToggleNewBook" type="button" aria-expanded="true" aria-controls="newBookBody" aria-label="Свернуть блок «Новая книга»" title="Свернуть блок">
+            <svg class="card-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </header>
 
-        <div class="banner" role="note">
-          <span class="banner-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
-              <path d="M12 3v4M7.5 4.5l1.6 2.8M16.5 4.5l-1.6 2.8"/>
-              <rect x="5" y="10" width="14" height="10.5" rx="2"/>
-              <path d="M5 14.2h14M12 10v10.5"/>
-            </svg>
-          </span>
-          <p>Фотографируйте корешок новой книги строго сверху под прямым углом: камера параллельна плоскости корешка, книга лежит корешком вверх, эталон рядом в той же плоскости.</p>
-        </div>
-
-        <div class="dropzone dropzone--compact" id="bookDrop" role="button" tabindex="0" aria-controls="bookInput" aria-label="Загрузить фото корешка новой книги с эталоном">
-          <span class="dropzone-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" focusable="false">
-              <path d="M5 4.5h9.5A2.5 2.5 0 0 1 17 7v13H7.5A2.5 2.5 0 0 1 5 17.5Z"/>
-              <path d="M5 17.5A2.5 2.5 0 0 1 7.5 15H17M9 8.5h4.5"/>
-            </svg>
-          </span>
-          <span class="dropzone-title" id="bookDropTitle">Фото корешка с эталоном</span>
-          <span class="dropzone-sub">Нажмите или перетащите файл · JPG, PNG или WEBP</span>
-        </div>
-        <input class="visually-hidden" id="bookInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
-        <p class="file-meta" id="bookFileMeta" hidden></p>
-        <p class="ref-note" id="bookRefNote">Эталон: 21 см · масштаб вручную: авто</p>
-
-        <div class="book-tools" role="group" aria-labelledby="bookRotateLabel">
-          <span class="book-tools-label" id="bookRotateLabel">Поворот фото</span>
-          <div class="book-tools-row">
-            <button class="btn btn--ghost btn--compact" id="btnRotateLeft" type="button" disabled title="Повернуть фото против часовой стрелки на 90°" aria-label="Повернуть фото против часовой стрелки на 90 градусов">
-              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-                <path d="M4.5 5v5h5"/>
-                <path d="M5.2 10a8 8 0 1 1 1.3 7.4"/>
+        <div class="card-body" id="newBookBody">
+          <div class="banner" role="note">
+            <span class="banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
+                <path d="M12 3v4M7.5 4.5l1.6 2.8M16.5 4.5l-1.6 2.8"/>
+                <rect x="5" y="10" width="14" height="10.5" rx="2"/>
+                <path d="M5 14.2h14M12 10v10.5"/>
               </svg>
-              Влево на 90°
-            </button>
-            <button class="btn btn--ghost btn--compact" id="btnRotateRight" type="button" disabled title="Повернуть фото по часовой стрелке на 90°" aria-label="Повернуть фото по часовой стрелке на 90 градусов">
-              <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-                <path d="M19.5 5v5h-5"/>
-                <path d="M18.8 10a8 8 0 1 0-1.3 7.4"/>
-              </svg>
-              Вправо на 90°
-            </button>
-          </div>
-          <p class="book-tools-note" id="bookRotateNote">Фото сделано боком? После загрузки поверните снимок, чтобы корешок встал вертикально, — толщина пересчитается.</p>
-        </div>
-
-        <div class="state state--compact" id="bookIdle">
-          <p class="state-text">Загрузите фото корешка рядом с эталоном — посчитаем толщину в сантиметрах и проверим, поместится ли книга на выбранной полке.</p>
-        </div>
-        <div class="state state--compact" id="bookLoading" hidden>
-          <span class="spinner" aria-hidden="true"></span>
-          <p class="state-title">Измеряем корешок…</p>
-        </div>
-        <div class="state state--compact state--error" id="bookError" hidden>
-          <p class="state-title">Не получилось измерить книгу</p>
-          <p class="state-text" id="bookErrorText"></p>
-          <button class="btn btn--ghost" id="btnRetryBook" type="button">Попробовать снова</button>
-        </div>
-
-        <div class="canvas-stage canvas-stage--book" id="bookStage" data-empty="true" hidden>
-          <canvas id="bookCanvas" role="img" aria-label="Фото корешка новой книги; после расчёта — с рамками эталона и выбранного корешка"></canvas>
-          <div class="canvas-busy" id="bookBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span><span id="bookBusyLabel">Измеряем…</span></div>
-        </div>
-        <p class="book-pick-note" id="bookPickNote" role="status" aria-live="polite" hidden></p>
-
-        <div class="book-result" id="bookResult" hidden>
-          <div class="book-number">
-            <span class="stat-label">Толщина корешка</span>
-            <span class="book-number-value">
-              <span id="bookThickness">—</span><span class="unit">см</span>
-              <span class="manual-badge" id="bookManualBadge" hidden>вручную</span>
             </span>
-            <p class="book-manual-note" id="bookManualNote" hidden></p>
-            <div class="book-edit-actions" id="bookEditActions">
-              <button class="btn btn--ghost btn--compact" id="btnEditThickness" type="button" aria-controls="bookEditForm" aria-expanded="false">
-                <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-                  <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17Z"/>
-                  <path d="m13.5 7.5 3 3"/>
-                </svg>
-                <span id="btnEditThicknessText">Уточнить толщину вручную</span>
-              </button>
-              <button class="btn btn--ghost btn--compact" id="btnAutoThickness" type="button" hidden>Вернуть авто</button>
-            </div>
-            <form class="book-edit" id="bookEditForm" hidden novalidate>
-              <label for="bookThicknessInput">Толщина корешка, см</label>
-              <div class="book-edit-row">
-                <input id="bookThicknessInput" type="number" inputmode="decimal" min="0.01" max="100" step="0.01" autocomplete="off" placeholder="например, 2,45">
-                <button class="btn btn--primary btn--compact" id="btnApplyThickness" type="submit">Применить</button>
-                <button class="btn btn--ghost btn--compact" id="btnCancelThickness" type="button">Отмена</button>
+            <p>Фотографируйте корешок новой книги строго сверху под прямым углом: камера параллельна плоскости корешка, книга лежит корешком вверх, эталон рядом в той же плоскости.</p>
+          </div>
+
+          <div class="book-layout">
+            <div class="book-visual">
+              <div class="dropzone dropzone--compact" id="bookDrop" role="button" tabindex="0" aria-controls="bookInput" aria-label="Загрузить фото корешка новой книги с листом A4">
+                <span class="dropzone-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="24" height="24" focusable="false">
+                    <path d="M5 4.5h9.5A2.5 2.5 0 0 1 17 7v13H7.5A2.5 2.5 0 0 1 5 17.5Z"/>
+                    <path d="M5 17.5A2.5 2.5 0 0 1 7.5 15H17M9 8.5h4.5"/>
+                  </svg>
+                </span>
+                <span class="dropzone-title" id="bookDropTitle">Фото корешка с листом A4</span>
+                <span class="dropzone-sub">Нажмите или перетащите файл · JPG, PNG или WEBP до 20 МБ</span>
               </div>
-              <p class="book-edit-hint" id="bookEditHint" aria-live="polite">От 0,01 до 100 см. Вердикт по полке пересчитается.</p>
-              <div class="book-edit-or" aria-hidden="true"><span>или измерьте по фото</span></div>
-              <button class="btn btn--ghost btn--compact book-pick-btn" id="btnPickThickness" type="button" aria-pressed="false" aria-controls="bookPickNote">
-                <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-                  <path d="M4 12h16"/>
-                  <path d="M7 7.5v9M17 7.5v9"/>
-                </svg>
-                <span id="btnPickThicknessText">Отметить 2 точки на фото</span>
-              </button>
-            </form>
-          </div>
-          <p class="book-summary" id="bookSummary"></p>
-          <div class="verdict verdict--idle" id="bookVerdict" role="status" aria-live="polite">
-            <span class="verdict-icon" aria-hidden="true">
-              <svg class="vi vi-idle" viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15.5H7.5A2.5 2.5 0 0 0 5 21Z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19M9.5 7.5h5.5M9.5 11h3.5"/></svg>
-              <svg class="vi vi-fit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/></svg>
-              <svg class="vi vi-nofit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
-            </span>
-            <span class="verdict-text">
-              <strong class="verdict-title">Проверка по полке</strong>
-              <span class="verdict-detail">Разметьте полку на фото — и здесь появится вердикт, поместится ли книга.</span>
-            </span>
-          </div>
-          <div class="warnings" id="bookWarnings" hidden></div>
-          <ul class="advice-list advice-list--compact" id="bookAdvice"></ul>
-        </div>
+              <input class="visually-hidden" id="bookInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
+              <p class="file-meta" id="bookFileMeta" hidden></p>
+              <p class="ref-note" id="bookRefNote">Лист A4: 21 см · масштаб вручную: авто</p>
 
-        <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — она зависит от типа бумаги. Сервис оценивает именно толщину и свободное место. Если ИИ ошибся с толщиной, нажмите «Уточнить толщину вручную» — впишите значение или отметьте две точки на границах корешка на фото; вердикт по полке пересчитается.</p>
+              <div class="book-tools" role="group" aria-labelledby="bookRotateLabel">
+                <span class="book-tools-label" id="bookRotateLabel">Поворот фото</span>
+                <div class="book-tools-row">
+                  <button class="btn btn--ghost btn--compact" id="btnRotateLeft" type="button" disabled title="Повернуть фото против часовой стрелки на 90°" aria-label="Повернуть фото против часовой стрелки на 90 градусов">
+                    <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                      <path d="M4.5 5v5h5"/>
+                      <path d="M5.2 10a8 8 0 1 1 1.3 7.4"/>
+                    </svg>
+                    Влево на 90°
+                  </button>
+                  <button class="btn btn--ghost btn--compact" id="btnRotateRight" type="button" disabled title="Повернуть фото по часовой стрелке на 90°" aria-label="Повернуть фото по часовой стрелке на 90 градусов">
+                    <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                      <path d="M19.5 5v5h-5"/>
+                      <path d="M18.8 10a8 8 0 1 0-1.3 7.4"/>
+                    </svg>
+                    Вправо на 90°
+                  </button>
+                </div>
+                <p class="book-tools-note" id="bookRotateNote">Фото боком? Поверните снимок на 90°, чтобы корешок встал вертикально.</p>
+              </div>
+
+              <div class="state state--compact" id="bookIdle">
+                <p class="state-text">Загрузите фото корешка рядом с листом A4 — посчитаем толщину и проверим, поместится ли книга.</p>
+              </div>
+              <div class="state state--compact" id="bookLoading" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <p class="state-title">Измеряем корешок…</p>
+              </div>
+              <div class="state state--compact state--error" id="bookError" hidden>
+                <p class="state-title">Не получилось измерить книгу</p>
+                <p class="state-text" id="bookErrorText"></p>
+                <button class="btn btn--ghost" id="btnRetryBook" type="button">Попробовать снова</button>
+              </div>
+
+              <div class="canvas-stage canvas-stage--book" id="bookStage" data-empty="true" hidden>
+                <canvas id="bookCanvas" role="img" aria-label="Фото корешка новой книги; после расчёта — с рамками листа A4 и выбранной книги"></canvas>
+                <div class="canvas-busy" id="bookBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span><span id="bookBusyLabel">Измеряем…</span></div>
+              </div>
+              <p class="book-pick-note" id="bookPickNote" role="status" aria-live="polite" hidden></p>
+            </div>
+
+            <div class="book-info">
+              <div class="book-result" id="bookResult" hidden>
+                <div class="book-number">
+                  <span class="stat-label" id="bookNumberLabel">Толщина корешка</span>
+                  <span class="book-number-value">
+                    <span id="bookThickness">—</span><span class="unit">см</span>
+                    <span class="manual-badge" id="bookManualBadge" hidden>вручную</span>
+                  </span>
+                  <p class="book-manual-note" id="bookManualNote" hidden></p>
+                  <div class="book-edit-actions" id="bookEditActions">
+                    <button class="btn btn--ghost btn--compact" id="btnEditThickness" type="button" aria-controls="bookEditForm" aria-expanded="false">
+                      <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                        <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17Z"/>
+                        <path d="m13.5 7.5 3 3"/>
+                      </svg>
+                      <span id="btnEditThicknessText">Уточнить толщину вручную</span>
+                    </button>
+                    <button class="btn btn--ghost btn--compact" id="btnAutoThickness" type="button" hidden>Вернуть авто</button>
+                  </div>
+                  <form class="book-edit" id="bookEditForm" hidden novalidate>
+                    <label for="bookThicknessInput">Толщина корешка, см</label>
+                    <div class="book-edit-row">
+                      <input id="bookThicknessInput" type="number" inputmode="decimal" min="0.01" max="100" step="0.01" autocomplete="off" placeholder="например, 2,45">
+                      <button class="btn btn--primary btn--compact" id="btnApplyThickness" type="submit">Применить</button>
+                      <button class="btn btn--ghost btn--compact" id="btnCancelThickness" type="button">Отмена</button>
+                    </div>
+                    <p class="book-edit-hint" id="bookEditHint" aria-live="polite">От 0,01 до 100 см. Вердикт пересчитается.</p>
+                    <div class="book-edit-or" aria-hidden="true"><span>или измерьте по фото</span></div>
+                    <button class="btn btn--ghost btn--compact book-pick-btn" id="btnPickThickness" type="button" aria-pressed="false" aria-controls="bookPickNote">
+                      <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                        <path d="M4 12h16"/>
+                        <path d="M7 7.5v9M17 7.5v9"/>
+                      </svg>
+                      <span id="btnPickThicknessText">Отметить 2 точки на фото</span>
+                    </button>
+                  </form>
+                </div>
+                <div class="book-list-wrap" id="bookListWrap" hidden>
+                  <p class="book-list-title" id="bookListTitle">Книги на фото</p>
+                  <div class="book-list" id="bookList" role="group" aria-labelledby="bookListTitle"></div>
+                </div>
+                <p class="book-summary" id="bookSummary"></p>
+                <div class="verdict verdict--idle" id="bookVerdict" role="status" aria-live="polite">
+                  <span class="verdict-icon" aria-hidden="true">
+                    <svg class="vi vi-idle" viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15.5H7.5A2.5 2.5 0 0 0 5 21Z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19M9.5 7.5h5.5M9.5 11h3.5"/></svg>
+                    <svg class="vi vi-fit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.3"/></svg>
+                    <svg class="vi vi-nofit" viewBox="0 0 24 24" width="22" height="22" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
+                  </span>
+                  <span class="verdict-text">
+                    <strong class="verdict-title">Проверка по полке</strong>
+                    <span class="verdict-detail">Разметьте полку на фото — и здесь появится вердикт, поместится ли книга.</span>
+                  </span>
+                </div>
+                <div class="warnings" id="bookWarnings" hidden></div>
+                <ul class="advice-list advice-list--compact" id="bookAdvice"></ul>
+              </div>
+
+              <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — зависит от типа бумаги; наклон камеры и перспектива искажают толщину. Если ИИ ошибся, уточните толщину числом или двумя точками на фото.</p>
+            </div>
+          </div>
+        </div>
       </section>
     </div>
   </main>
