@@ -30,6 +30,8 @@
   --teal: #65A29D;
   --teal-ink: #65A29D;
   --teal-soft: rgba(101, 162, 157, 0.14);
+  /* Яркая бирюза для рамок детекций корешков на фото (Canvas). */
+  --frame-book: #8EF2E8;
   --gold: #E3BD8D;
   --gold-ink: #E3BD8D;
   --gold-soft: rgba(227, 189, 141, 0.12);
@@ -92,6 +94,8 @@
   --teal: #4E8782;
   --teal-ink: #356A65;
   --teal-soft: rgba(78, 135, 130, 0.11);
+  /* Более насыщенный яркий бирюзовый для рамок детекций корешков на фото. */
+  --frame-book: #0E9F94;
   --gold: #C9935A;
   --gold-ink: #96602A;
   --gold-soft: rgba(201, 147, 90, 0.13);
@@ -1798,6 +1802,22 @@ svg {
   gap: 7px;
 }
 
+/* Кнопка ручного добавления книги, которую ИИ не распознал. */
+.book-add-row {
+  display: grid;
+}
+
+.book-add-btn {
+  width: 100%;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.book-add-btn[aria-pressed="true"] {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+}
+
 .book-list-title {
   font-size: 0.7rem;
   font-weight: 700;
@@ -2045,14 +2065,6 @@ svg {
     flex: 0 1 auto;
   }
 
-  .calib-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .calib-body .hint {
-    grid-column: 1 / -1;
-  }
-
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2087,24 +2099,21 @@ svg {
   .canvas-stage {
     max-height: min(64vh, 620px);
   }
-}
 
-@media (min-width: 1280px) {
+  /* На ПК превью новой книги занимает всю ширину блока «Новая книга»:
+     так удобнее ставить точки A/B и видеть рамки детекций. */
   .book-layout {
-    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-    align-items: start;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .canvas-stage.canvas-stage--book {
-    max-height: 340px;
-    max-width: min(100%, calc(340px * var(--book-ratio, 0.75)));
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
   }
+}
 
-  .book-number-value {
-    font-size: clamp(1.7rem, 1.15rem + 1.2vw, 2.2rem);
-  }
-
+@media (min-width: 1280px) {
   .stat-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }

@@ -48,7 +48,6 @@
     btnAddShelf: $('btnAddShelf'),
     calibSummary: $('calibSummary'),
     refCm: $('refCm'),
-    manualScale: $('manualScale'),
     showBoxes: $('showBoxes'),
 
     scaleBadge: $('scaleBadge'),
@@ -103,6 +102,8 @@
     bookManualNote: $('bookManualNote'),
     bookListWrap: $('bookListWrap'),
     bookList: $('bookList'),
+    btnAddBook: $('btnAddBook'),
+    btnAddBookText: $('btnAddBookText'),
     bookEditActions: $('bookEditActions'),
     btnEditThickness: $('btnEditThickness'),
     btnEditThicknessText: $('btnEditThicknessText'),
@@ -159,6 +160,8 @@
     bookRotateSeq: 0,         // защита от устаревших асинхронных поворотов
     bookSelected: null,       // номер выбранного корешка на фото новой книги (с 1); null — выбрать основной
     bookOverrides: {},        // { [bookIndex]: { thickness: number|null, points: {a,b}|null } }
+    bookExtras: [],           // книги, добавленные вручную кнопкой «Добавить и посчитать книгу»
+    bookAddMode: false,        // сейчас добавляем новую книгу и отмечаем две её границы
     bookPointMode: false,      // на фото выбираются две точки для замера толщины
     bookPointA: null,          // первая точка замера (0..1), ждём вторую
     bookPointError: '',        // ошибка замера по точкам (подсказка под фото)
@@ -173,7 +176,6 @@
 
     // Параметры
     refCm: 21,
-    manualScale: null,
     showBoxes: true,
 
     // Канвас
@@ -307,7 +309,7 @@
       .map((l) => [l.a.x, l.a.y, l.b.x, l.b.y].map((v) => v.toFixed(4)).join(','))
       .join(';');
     const widths = manualWidthsForLines().map((v) => (v == null ? '' : v)).join(',');
-    return `${lines}|${state.refCm ?? ''}|${state.manualScale ?? ''}|${widths}`;
+    return `${lines}|${state.refCm ?? ''}|${widths}`;
   }
 
   function freshShelf() {
@@ -369,6 +371,7 @@
     return {
       canvasBg: get('--canvas-bg'),
       teal: get('--teal'),
+      frameBook: get('--frame-book'),
       gold: get('--gold'),
       goldSoft: get('--gold-soft'),
       photoInk: get('--text-on-photo'),
@@ -546,9 +549,9 @@
         const key = bboxKey(det.bbox_norm);
         const book = selectedBooks.get(key);
         ctx.save();
-        ctx.strokeStyle = tokens.teal;
-        ctx.globalAlpha = shelf && !book ? 0.42 : 0.95;
-        ctx.lineWidth = book ? 2.2 : 1.5;
+        ctx.strokeStyle = tokens.frameBook;
+        ctx.globalAlpha = shelf && !book ? 0.7 : 1;
+        ctx.lineWidth = book ? 2.4 : 1.8;
         ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
         ctx.restore();
         if (book && w >= 34) {
@@ -669,11 +672,9 @@
     const normToCss = (p) => ({ x: r.x + p.x * r.w, y: r.y + p.y * r.h });
     const picking = state.bookPointMode;
 
-    // Корешки на фото: выбранный — яркой рамкой Teal, остальные — приглушённо.
+    // Корешки на фото: выбранный — яркой рамкой, остальные — чуть приглушённее.
     // Пока идёт выбор двух точек, рамки скрываем, чтобы не отвлекали.
-    const books = Array.isArray(data.books) && data.books.length
-      ? data.books
-      : (data.book ? [data.book] : []);
+    const books = bookList();
     const selected = books.find((item) => item.index === state.bookSelected) || books[0] || null;
     const selectedIndex = selected ? selected.index : null;
     const multiple = books.length > 1;
@@ -693,9 +694,9 @@
         if (selected && item.index === selected.index) continue;
         const box = boxFromBbox(item.bbox);
         ctx.save();
-        ctx.strokeStyle = tokens.teal;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = tokens.frameBook;
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 2;
         ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
         ctx.restore();
         const full = `№${item.index} · ${fmtCm(item.thickness_cm)} см`;
@@ -718,8 +719,8 @@
     } else if (!picking && selected && Array.isArray(selected.bbox) && selected.bbox.length === 4) {
       const box = boxFromBbox(selected.bbox);
       ctx.save();
-      ctx.strokeStyle = tokens.teal;
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = tokens.frameBook;
+      ctx.lineWidth = 2.6;
       ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
       ctx.restore();
       const label = selectedManual
@@ -1049,9 +1050,8 @@
 
   function updateCalibrationLabels() {
     const refText = state.refCm != null ? `${fmtCm(state.refCm)} см` : '—';
-    const manualText = state.manualScale != null ? ` · вручную ${fmtCm(state.manualScale)} px/см` : '';
-    dom.calibSummary.textContent = `A4 · ${refText}${manualText}`;
-    dom.bookRefNote.textContent = `Лист A4: ${refText} · масштаб вручную: ${state.manualScale != null ? `${fmtCm(state.manualScale)} px/см` : 'авто'}`;
+    dom.calibSummary.textContent = `A4 · ${refText}`;
+    dom.bookRefNote.textContent = `Лист A4: ${refText}`;
   }
 
   function onReferenceLengthChanged(commit) {
@@ -1069,34 +1069,6 @@
     dom.refCm.removeAttribute('aria-invalid');
     if (state.refCm === value) return;
     state.refCm = value;
-    updateCalibrationLabels();
-    if (commit && completeLines().length) scheduleShelfRequest(200);
-  }
-
-  function onManualScaleChanged(commit) {
-    const value = parseNumberInput(dom.manualScale.value);
-    if (value === null) {
-      // Пустое поле — масштаб берётся только по эталону.
-      dom.manualScale.removeAttribute('aria-invalid');
-      if (state.manualScale !== null) {
-        state.manualScale = null;
-        updateCalibrationLabels();
-        if (commit && completeLines().length) scheduleShelfRequest(200);
-      }
-      return;
-    }
-    const valid = !Number.isNaN(value) && value >= 0.1 && value <= 10000;
-    dom.manualScale.toggleAttribute('aria-invalid', !valid);
-    if (!valid) {
-      if (commit) {
-        toast('Ручной масштаб должен быть от 0,1 до 10000 px/см — оставлено прежнее значение.');
-        dom.manualScale.value = state.manualScale != null ? String(state.manualScale) : '';
-        dom.manualScale.removeAttribute('aria-invalid');
-      }
-      return;
-    }
-    if (state.manualScale === value) return;
-    state.manualScale = value;
     updateCalibrationLabels();
     if (commit && completeLines().length) scheduleShelfRequest(200);
   }
@@ -1136,7 +1108,6 @@
       x1: round4(a.x), y1: round4(a.y), x2: round4(b.x), y2: round4(b.y),
     }))));
     if (state.refCm != null) form.append('reference_cm', String(state.refCm));
-    if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
     const widths = manualWidthsForLines();
     if (widths.some((value) => value != null)) {
       form.append('manual_shelf_widths_cm', JSON.stringify(widths));
@@ -1195,7 +1166,6 @@
     // state.bookFile — оригинал или повёрнутый на 90° растр (см. rotateBook).
     form.append('image', state.bookFile, state.bookFile.name || 'book.jpg');
     if (state.refCm != null) form.append('reference_cm', String(state.refCm));
-    if (state.manualScale != null) form.append('manual_px_per_cm', String(state.manualScale));
 
     try {
       const response = await fetch(API_BOOK, { method: 'POST', body: form, signal: controller.signal });
@@ -1204,11 +1174,12 @@
       if (!response.ok) throw new ApiError(extractApiError(payload, response.status));
       state.book = payload;
       state.bookError = null;
-      const books = Array.isArray(payload.books) ? payload.books : (payload.book ? [payload.book] : []);
+      reconcileBookExtras();
+      const books = serverBooks(payload);
       const primary = payload.book && payload.book.index != null
         ? payload.book.index
         : (books[0] ? books[0].index : 1);
-      if (!books.some((item) => item.index === state.bookSelected)) {
+      if (!bookList().some((item) => item.index === state.bookSelected)) {
         state.bookSelected = primary;
       }
     } catch (error) {
@@ -1321,12 +1292,13 @@
       state.bookRotating = false;
       state.bookSelected = null;
       state.bookOverrides = {};
+      state.bookExtras = [];
+      state.book = null;
       cancelBookPicking();
       bookPress = null;
       state.bookEditOpen = false;
       state.bookImg = img;
       state.bookFile = file;
-      state.book = null;
       state.bookError = null;
       resetBookEditHint();
       setBookStageRatio(img);
@@ -1498,11 +1470,67 @@
     if (detailEl) detailEl.textContent = detail;
   }
 
-  /** Все корешки с фото новой книги (для старых ответов без books — один основной). */
+  /** Корешки, найденные ИИ в ответе /predict_book (для старых ответов без books — один основной). */
+  function serverBooks(payload) {
+    if (!payload) return [];
+    if (Array.isArray(payload.books) && payload.books.length) return payload.books;
+    return payload.book ? [payload.book] : [];
+  }
+
+  /** Все корешки на фото новой книги: найденные ИИ + добавленные вручную. */
   function bookList() {
     if (!state.book) return [];
-    if (Array.isArray(state.book.books) && state.book.books.length) return state.book.books;
-    return state.book.book ? [state.book.book] : [];
+    return serverBooks(state.book)
+      .concat(state.bookExtras)
+      .sort((a, b) => Number(a.index) - Number(b.index));
+  }
+
+  /** После нового ответа сервера развести индексы ручных книг с найденными ИИ. */
+  function reconcileBookExtras() {
+    if (!state.bookExtras.length) return;
+    const used = new Set(serverBooks(state.book).map((item) => item.index));
+    let next = Math.max(
+      0,
+      ...Array.from(used),
+      ...state.bookExtras.map((item) => Number(item.index) || 0)
+    ) + 1;
+    for (const extra of state.bookExtras) {
+      if (!used.has(extra.index)) {
+        used.add(extra.index);
+        continue;
+      }
+      const oldIndex = extra.index;
+      const newIndex = next++;
+      const override = state.bookOverrides[String(oldIndex)];
+      if (override) {
+        state.bookOverrides[String(newIndex)] = override;
+        delete state.bookOverrides[String(oldIndex)];
+      }
+      if (state.bookSelected === oldIndex) state.bookSelected = newIndex;
+      extra.index = newIndex;
+      used.add(newIndex);
+    }
+  }
+
+  function nextBookIndex() {
+    let max = 0;
+    for (const item of bookList()) max = Math.max(max, Number(item.index) || 0);
+    for (const key of Object.keys(state.bookOverrides)) max = Math.max(max, Number(key) || 0);
+    return max + 1;
+  }
+
+  /** Удалить добавленную книгу, для которой ещё не отмечены две точки (отмена добавления). */
+  function removePendingExtra() {
+    const pending = state.bookExtras.filter((item) => !bookThicknessIsManual(item.index));
+    if (!pending.length) return false;
+    const indexes = new Set(pending.map((item) => item.index));
+    state.bookExtras = state.bookExtras.filter((item) => !indexes.has(item.index));
+    for (const index of indexes) delete state.bookOverrides[String(index)];
+    if (indexes.has(state.bookSelected)) {
+      const first = bookList()[0];
+      state.bookSelected = first ? first.index : null;
+    }
+    return true;
   }
 
   function bookByIndex(index) {
@@ -1533,9 +1561,13 @@
   /** Авто-оценка ИИ для указанного (по умолчанию выбранного) корешка. */
   function autoBookThickness(index) {
     const idx = index != null ? index : selectedBookIndex();
+    if (idx == null) return null;
     const book = bookByIndex(idx);
-    if (book && Number.isFinite(Number(book.thickness_cm))) return round2(book.thickness_cm);
-    if (state.book && Number.isFinite(Number(state.book.thickness_cm))) {
+    if (book && book.extra) return null;
+    if (book && book.thickness_cm != null && Number.isFinite(Number(book.thickness_cm))) {
+      return round2(book.thickness_cm);
+    }
+    if (state.book && state.book.thickness_cm != null && Number.isFinite(Number(state.book.thickness_cm))) {
       return round2(state.book.thickness_cm);
     }
     return null;
@@ -1592,11 +1624,14 @@
     if (!state.result) return;
     const v = computeVerdict(shelf, shelfIndex);
     if (!v) {
+      const waitingPoints = !!state.bookPointMode && !!state.book;
       setVerdict(
         dom.fitBanner,
         'idle',
         'Проверка новой книги',
-        'Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на выбранной полке.'
+        waitingPoints
+          ? 'Отметьте две точки на фото новой книги — вердикт появится сразу после замера.'
+          : 'Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на выбранной полке.'
       );
       return;
     }
@@ -1659,7 +1694,7 @@
     if (reference.found) {
       return `Лист A4: рамка ${fmt0(reference.width_px)} px ≈ ${fmtCm(reference.known_cm)} см · уверенность ${Math.round(reference.confidence * 100)}% · масштаб ${fmt2(reference.px_per_cm)} px/см. ${band}`;
     }
-    return `Лист A4 не найден — масштаб вручную: ${fmt2(reference.px_per_cm)} px/см. ${band}`;
+    return `Лист A4 не найден — масштаб ${fmt2(reference.px_per_cm)} px/см. ${band}`;
   }
 
   const SHELF_WIDTH_HINT = 'От 0,5 до 1000 см. Свободно = длина − занято.';
@@ -1864,7 +1899,7 @@
       button.setAttribute('aria-pressed', index === selectedIdx ? 'true' : 'false');
       button.appendChild(el('span', 'book-item-name', `Книга ${index}`));
       const value = el('span', 'book-item-value');
-      value.appendChild(document.createTextNode(`${fmtCm(thickness)} см`));
+      value.appendChild(document.createTextNode(thickness != null ? `${fmtCm(thickness)} см` : '—'));
       if (manual) value.appendChild(el('span', 'book-item-manual', 'вручную'));
       button.appendChild(value);
 
@@ -1877,6 +1912,9 @@
         } else if (v) {
           verdict.classList.add('book-item-verdict--nofit');
           verdict.textContent = `Не поместится · не хватает ${fmtCm(v.shortage)} см`;
+        } else {
+          verdict.classList.add('book-item-verdict--idle');
+          verdict.textContent = item.extra ? 'Отметьте две точки на фото' : 'Толщина не задана';
         }
       } else {
         verdict.classList.add('book-item-verdict--idle');
@@ -1934,6 +1972,9 @@
     const manual = bookThicknessIsManual(selectedIdx);
     const thickness = effectiveBookThickness(selectedIdx);
     const auto = autoBookThickness(selectedIdx);
+    const isExtra = !!(selected && selected.extra);
+    const override = bookOverride(selectedIdx);
+    const hasPoints = !!(override && override.points);
     dom.bookNumberLabel.textContent = multiple && selected
       ? `Толщина корешка · Книга ${selected.index}`
       : 'Толщина корешка';
@@ -1941,10 +1982,12 @@
     dom.bookManualBadge.hidden = !manual;
     dom.bookManualNote.hidden = !manual;
     dom.bookManualNote.textContent = manual
-      ? `Авто-оценка ИИ: ${fmtCm(auto)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
+      ? (auto != null
+          ? `Авто-оценка ИИ: ${fmtCm(auto)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
+          : `Толщина задана вручную${hasPoints ? ' по двум точкам на фото' : ''}: ${fmtCm(thickness)} см.`)
       : '';
-    dom.bookEditActions.hidden = state.bookEditOpen;
-    dom.btnAutoThickness.hidden = !manual;
+    dom.btnAutoThickness.hidden = !manual || isExtra;
+    dom.bookEditActions.hidden = state.bookEditOpen || state.bookAddMode;
     dom.btnEditThicknessText.textContent = manual ? 'Изменить толщину вручную' : 'Уточнить толщину вручную';
     dom.btnEditThickness.setAttribute('aria-expanded', state.bookEditOpen ? 'true' : 'false');
     dom.bookEditForm.hidden = !state.bookEditOpen;
@@ -1952,13 +1995,17 @@
     const ref = book.reference;
     const refText = ref.found
       ? `лист A4 ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
-      : 'масштаб вручную, A4 не найден';
-    const selectedConf = selected
-      ? Math.round(selected.confidence * 100)
-      : Math.round(book.book.confidence * 100);
+      : 'A4 не найден';
+    let selectedConf = null;
+    if (selected && !isExtra && selected.confidence != null && Number.isFinite(Number(selected.confidence))) {
+      selectedConf = Math.round(Number(selected.confidence) * 100);
+    } else if (!isExtra && book.book && book.book.confidence != null && Number.isFinite(Number(book.book.confidence))) {
+      selectedConf = Math.round(Number(book.book.confidence) * 100);
+    }
+    const confText = selectedConf != null ? ` · уверенность ${selectedConf}%` : '';
     const bookNote = multiple && selected ? `Книга ${selected.index}: ` : '';
     const autoNote = manual ? ` Толщина вручную: ${fmtCm(thickness)} см.` : '';
-    dom.bookSummary.textContent = `${bookNote}масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText}) · уверенность ${selectedConf}%.${autoNote}`;
+    dom.bookSummary.textContent = `${bookNote}масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText})${confText}.${autoNote}`;
 
     renderWarnings(dom.bookWarnings, book.warnings);
     // Совет API о толщине относится к основному корешку; показываем значение
@@ -1966,9 +2013,12 @@
     const advice = book.advice.map((text) => {
       if (/^Толщина выбранного корешка/i.test(text)) {
         const label = multiple && selected ? `Книга ${selected.index}` : 'Выбранный корешок';
-        return manual
-          ? `${label}: толщина вручную ${fmtCm(thickness)} см (авто-оценка ИИ: ${fmtCm(auto)} см).`
-          : `${label}: толщина ${fmtCm(auto)} см.`;
+        if (manual) {
+          const autoText = auto != null ? ` (авто-оценка ИИ: ${fmtCm(auto)} см)` : '';
+          return `${label}: толщина вручную ${fmtCm(thickness)} см${autoText}.`;
+        }
+        if (auto != null) return `${label}: толщина ${fmtCm(auto)} см.`;
+        return `${label}: толщина не задана — отметьте две точки на фото или введите число.`;
       }
       return text;
     });
@@ -1987,6 +2037,15 @@
       return;
     }
     const v = computeVerdict(freshData.shelf, freshData.idx, selectedIdx);
+    if (!v) {
+      setVerdict(
+        dom.bookVerdict,
+        'idle',
+        'Проверка по полке',
+        'Отметьте две точки на фото — вердикт появится сразу после замера.'
+      );
+      return;
+    }
     const prefix = multiple && selected ? `Книга ${selected.index}: ` : '';
     if (v.fits) {
       setVerdict(
@@ -2072,6 +2131,8 @@
   }
 
   function clearManualThickness() {
+    const selected = selectedBook();
+    if (selected && selected.extra) return; // у добавленной вручную книги нет авто-оценки ИИ
     const index = selectedBookIndex();
     const override = bookOverride(index);
     if (!override || (override.thickness == null && !override.points) || state.bookBusy) return;
@@ -2103,13 +2164,20 @@
     state.bookPointMode = false;
     state.bookPointA = null;
     state.bookPointError = '';
+    state.bookAddMode = false;
     bookPress = null;
+    removePendingExtra();
   }
 
   function bookPickDefaultNote() {
     const scale = bookScaleForPick();
     const scaleText = scale ? ` Масштаб: ${fmt2(scale)} px/см.` : '';
-    const prefix = bookIsMultiple() && selectedBook() ? `Книга ${selectedBookIndex()}: ` : '';
+    const selected = selectedBook();
+    let prefix = '';
+    if (selected) {
+      if (selected.extra) prefix = `Книга ${selected.index} (новая): `;
+      else if (bookIsMultiple()) prefix = `Книга ${selected.index}: `;
+    }
     if (state.bookPointA) {
       return `${prefix}первая точка отмечена. Коснитесь второй границы корешка — толщина посчитается по расстоянию между точками.${scaleText}`;
     }
@@ -2121,7 +2189,7 @@
     return state.bookPointA ? 'Начать заново' : 'Отменить отметку на фото';
   }
 
-  /** Синхронизировать подсказку под фото, кнопку и интерактивность канваса. */
+  /** Синхронизировать подсказку под фото, кнопки и интерактивность канваса. */
   function updateBookPickUI(ready) {
     const canPick = !!ready && !!bookScaleForPick() && !state.bookBusy;
     const picking = canPick && state.bookPointMode;
@@ -2133,6 +2201,37 @@
     dom.btnPickThickness.disabled = !canPick;
     dom.btnPickThickness.setAttribute('aria-pressed', state.bookPointMode ? 'true' : 'false');
     dom.btnPickThicknessText.textContent = bookPickText();
+    dom.btnAddBook.disabled = !canPick;
+    dom.btnAddBook.setAttribute('aria-pressed', state.bookAddMode ? 'true' : 'false');
+    dom.btnAddBookText.textContent = state.bookAddMode ? 'Отменить добавление' : 'Добавить и посчитать книгу';
+  }
+
+  /** Добавить к списку книгу, которую не нашёл ИИ, и сразу перейти к выбору двух точек. */
+  function onAddBookClick() {
+    if (!state.book || state.bookBusy || state.bookError) return;
+    if (state.bookAddMode) {
+      cancelBookPicking();
+      renderAll();
+      dom.btnAddBook.focus();
+      return;
+    }
+    if (!bookScaleForPick()) {
+      toast('Не удалось определить масштаб по листу A4 — добавление книги недоступно.');
+      return;
+    }
+    cancelBookPicking();
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    const index = nextBookIndex();
+    state.bookExtras.push({ index, thickness_cm: null, confidence: null, extra: true });
+    state.bookSelected = index;
+    state.bookAddMode = true;
+    state.bookPointMode = true;
+    state.bookPointA = null;
+    state.bookPointError = '';
+    bookPress = null;
+    renderAll();
+    dom.btnAddBook.focus();
   }
 
   /** Включить/переключить/отменить режим выбора двух точек на фото. */
@@ -2187,6 +2286,7 @@
     }
     const index = selectedBookIndex();
     if (index == null) return;
+    const added = state.bookAddMode;
     setBookOverride(index, {
       thickness,
       points: { a: { x: a.x, y: a.y }, b: { x: point.x, y: point.y } },
@@ -2194,18 +2294,22 @@
     state.bookPointMode = false;
     state.bookPointA = null;
     state.bookPointError = '';
+    state.bookAddMode = false;
     state.bookEditOpen = false;
     resetBookEditHint();
     renderAll();
-    dom.btnEditThickness.focus();
-    toast(`${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина по двум точкам: ${fmtCm(thickness)} см.`);
+    if (added) dom.btnAddBook.focus();
+    else dom.btnEditThickness.focus();
+    toast(added
+      ? `Книга ${index} добавлена: толщина по двум точкам ${fmtCm(thickness)} см.`
+      : `${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина по двум точкам: ${fmtCm(thickness)} см.`);
   }
 
   /** Выбрать книгу в списке «Книги на фото» (толщина, ручные правки и вердикт — для неё). */
   function selectBook(index) {
     if (!state.book || state.bookBusy || index === state.bookSelected) return;
     if (!bookByIndex(index)) return;
-    if (state.bookPointMode || state.bookEditOpen) {
+    if (state.bookPointMode || state.bookEditOpen || state.bookAddMode) {
       cancelBookPicking();
       state.bookEditOpen = false;
       resetBookEditHint();
@@ -2396,6 +2500,7 @@
     dom.btnCancelThickness.addEventListener('click', () => closeBookEdit({ refocus: true }));
     dom.btnAutoThickness.addEventListener('click', clearManualThickness);
     dom.btnPickThickness.addEventListener('click', onPickThicknessClick);
+    dom.btnAddBook.addEventListener('click', onAddBookClick);
     dom.bookList.addEventListener('click', (event) => {
       const item = event.target.closest ? event.target.closest('.book-item') : null;
       if (item) selectBook(Number(item.dataset.bookIndex));
@@ -2428,15 +2533,14 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !state.bookPointMode) return;
       event.preventDefault();
+      const wasAdd = state.bookAddMode;
       cancelBookPicking();
-      updateBookPickUI(!!state.book && !state.bookBusy && !state.bookError);
-      scheduleDraw();
+      renderAll();
+      if (wasAdd) dom.btnAddBook.focus();
     });
 
     dom.refCm.addEventListener('input', () => onReferenceLengthChanged(false));
     dom.refCm.addEventListener('change', () => onReferenceLengthChanged(true));
-    dom.manualScale.addEventListener('input', () => onManualScaleChanged(false));
-    dom.manualScale.addEventListener('change', () => onManualScaleChanged(true));
     dom.showBoxes.addEventListener('change', () => {
       state.showBoxes = dom.showBoxes.checked;
       scheduleDraw();
