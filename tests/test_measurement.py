@@ -33,7 +33,13 @@ from app.model import (  # noqa: E402
     ShelfAnalyzer,
     decode_image,
 )
-from app.schemas import ShelfLineIn, parse_lines_json  # noqa: E402
+from app.schemas import (
+    BookResponse,
+    ShelfLineIn,
+    ShelfResponse,
+    parse_lines_json,
+    parse_manual_widths_json,
+)
 
 
 def book(x1: float, y1: float, x2: float, y2: float, conf: float = 0.9) -> m.Detection:
@@ -255,6 +261,49 @@ class MeasureShelfTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.measure_shelf(0, m.ShelfLine(0.1, 0.7, 0.5, 0.7), [], 0.0, self.W, self.H)
 
+    def test_manual_width_overrides_width_and_free(self) -> None:
+        line = m.ShelfLine(0.1, 0.7, 0.6, 0.7)
+        books = [book(110, 400, 190, 700), book(210, 350, 330, 700)]  # 4 + 6 = 10 см
+        shelf, warnings = m.measure_shelf(
+            0, line, books, px_per_cm=20.0, image_width=self.W, image_height=self.H,
+            manual_width_cm=35.5,
+        )
+        self.assertEqual(shelf["width_source"], "manual")
+        self.assertEqual(shelf["width_cm"], 35.5)
+        self.assertEqual(shelf["occupied_cm"], 10.0)
+        self.assertEqual(shelf["free_cm"], 25.5)
+        self.assertFalse(shelf["overfilled"])
+        self.assertEqual(warnings, [])
+
+    def test_manual_width_smaller_than_occupied_is_overfilled(self) -> None:
+        line = m.ShelfLine(0.1, 0.7, 0.6, 0.7)
+        books = [book(110, 400, 190, 700), book(210, 350, 330, 700)]  # 10 см
+        shelf, warnings = m.measure_shelf(
+            1, line, books, px_per_cm=20.0, image_width=self.W, image_height=self.H,
+            manual_width_cm=8.0,
+        )
+        self.assertEqual(shelf["width_source"], "manual")
+        self.assertEqual(shelf["width_cm"], 8.0)
+        self.assertEqual(shelf["free_cm"], 0.0)
+        self.assertTrue(shelf["overfilled"])
+        self.assertIn("shelf_overfilled", [w["code"] for w in warnings])
+
+    def test_auto_width_source(self) -> None:
+        line = m.ShelfLine(0.1, 0.7, 0.6, 0.7)
+        shelf, _ = m.measure_shelf(0, line, [], px_per_cm=20.0, image_width=self.W, image_height=self.H)
+        self.assertEqual(shelf["width_source"], "auto")
+        self.assertEqual(shelf["width_cm"], 25.0)
+
+    def test_manual_width_must_be_positive(self) -> None:
+        line = m.ShelfLine(0.1, 0.7, 0.6, 0.7)
+        for bad in (0.0, -5.0):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    m.measure_shelf(
+                        0, line, [], px_per_cm=20.0, image_width=self.W, image_height=self.H,
+                        manual_width_cm=bad,
+                    )
+
     def test_detection_to_dict_norm(self) -> None:
         det = book(100, 200, 300, 500, conf=0.87654)
         data = m.detection_to_dict(det, 1000, 1000)
@@ -424,6 +473,105 @@ class LinesInputTests(unittest.TestCase):
     def test_line_with_zero_span_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             parse_lines_json('[{"x1":0.3,"y1":0.7,"x2":0.3,"y2":0.7}]')
+
+
+class ManualWidthsInputTests(unittest.TestCase):
+    def test_empty_means_auto(self) -> None:
+        self.assertIsNone(parse_manual_widths_json(None, 1))
+        self.assertIsNone(parse_manual_widths_json("", 1))
+        self.assertIsNone(parse_manual_widths_json("   ", 1))
+
+    def test_valid_values_and_null(self) -> None:
+        self.assertEqual(parse_manual_widths_json("[null, 75.5]", 2), [None, 75.5])
+        self.assertEqual(parse_manual_widths_json("[42]", 1), [42.0])
+        self.assertEqual(parse_manual_widths_json("[35.567]", 1), [35.57])
+
+    def test_errors_are_polite(self) -> None:
+        cases = {
+            ("не json", 1): "JSON-строкой",
+            ("{}", 1): "непустым массивом",
+            ("[]", 1): "непустым массивом",
+            ("[10, 20]", 1): "столько же",
+            ("[10, 20]", 3): "столько же",
+            ("[true]", 1): "числом или null",
+            ('["50"]', 1): "числом или null",
+            ("[0.1]", 1): "от 0.5 до 1000",
+            ("[1001]", 1): "от 0.5 до 1000",
+        }
+        for (raw, count), fragment in cases.items():
+            with self.subTest(raw=raw, count=count):
+                with self.assertRaises(ValueError) as ctx:
+                    parse_manual_widths_json(raw, count)
+                self.assertIn(fragment, str(ctx.exception))
+
+
+def png_bytes(width: int = 1000, height: int = 1000) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (240, 240, 240)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+class BookMeasurementTests(unittest.TestCase):
+    def test_measure_book_spines_left_to_right(self) -> None:
+        books = [
+            book(450, 100, 500, 900, 0.95),  # 50 px → 5 см; справа
+            book(100, 100, 160, 800, 0.90),  # 60 px → 6 см; слева
+        ]
+        measured = m.measure_book_spines(books, px_per_cm=10.0, image_width=1000, image_height=1000)
+        self.assertEqual([b["index"] for b in measured], [1, 2])
+        self.assertEqual([b["thickness_cm"] for b in measured], [6.0, 5.0])
+        self.assertEqual([b["bbox"][0] for b in measured], [100, 450])
+        self.assertEqual(measured[0]["width_px"], 60.0)
+
+    def test_measure_book_spines_requires_positive_scale(self) -> None:
+        with self.assertRaises(ValueError):
+            m.measure_book_spines([], 0.0, 1000, 1000)
+
+    def test_analyze_book_returns_all_books_and_primary(self) -> None:
+        analyzer = ShelfAnalyzer(Settings())
+        ref = reference(700, 50, 910, 600, conf=0.95)  # 210 px / 21 см = 10 px/см
+        left = book(100, 200, 160, 800, 0.90)          # 60 px → 6 см
+        right = book(400, 150, 500, 950, 0.97)         # 100 px → 10 см (крупнее)
+        analyzer._detect = lambda image: ([ref, left, right], [left, right], [ref])  # type: ignore[method-assign]
+
+        result = analyzer.analyze_book(png_bytes(), reference_cm=21.0)
+        self.assertEqual(result["book_count"], 2)
+        self.assertEqual([b["index"] for b in result["books"]], [1, 2])
+        self.assertEqual([b["thickness_cm"] for b in result["books"]], [6.0, 10.0])
+        self.assertEqual(result["thickness_cm"], 10.0)
+        self.assertEqual(result["book"]["index"], 2)
+        self.assertEqual(result["book"]["thickness_cm"], 10.0)
+        self.assertTrue(any("Найдено корешков: 2" in a for a in result["advice"]))
+        response = BookResponse.model_validate(result)
+        self.assertEqual(len(response.books), 2)
+        self.assertEqual(response.book.index, 2)
+
+
+class AnalyzeShelfFlowTests(unittest.TestCase):
+    def test_only_book_spines_count_as_occupied_and_manual_width_works(self) -> None:
+        analyzer = ShelfAnalyzer(Settings())
+        ref = reference(700, 50, 910, 1050, conf=0.95)   # 210 px / 21 см = 10 px/см
+        first = book(100, 300, 150, 700, 0.90)           # 50 px → 5 см
+        second = book(200, 300, 280, 700, 0.92)          # 80 px → 8 см
+        # Эталон (class reference_object) не должен попадать в «занято».
+        analyzer._detect = lambda image: ([ref, first, second], [first, second], [ref])  # type: ignore[method-assign]
+
+        line = ShelfLineIn(x1=0.1, y1=0.7, x2=0.6, y2=0.7)
+        result = analyzer.analyze_shelf(
+            png_bytes(), [line, line], reference_cm=21.0, manual_widths_cm=[None, 30.0]
+        )
+        self.assertEqual(len(result["shelves"]), 2)
+        auto_shelf, manual_shelf = result["shelves"]
+        self.assertEqual(auto_shelf["occupied_cm"], 13.0)  # только 5 + 8 см, без A4
+        self.assertEqual(auto_shelf["width_cm"], 50.0)
+        self.assertEqual(auto_shelf["free_cm"], 37.0)
+        self.assertEqual(auto_shelf["width_source"], "auto")
+        self.assertEqual(manual_shelf["width_cm"], 30.0)
+        self.assertEqual(manual_shelf["free_cm"], 17.0)
+        self.assertEqual(manual_shelf["width_source"], "manual")
+        self.assertTrue(any("лист A4 (эталон) в него не входит" in a for a in result["advice"]))
+        response = ShelfResponse.model_validate(result)
+        self.assertEqual(response.shelves[1].width_source, "manual")
 
 
 class EndToEndGeometryTests(unittest.TestCase):

@@ -59,8 +59,8 @@ class ReferenceNotFoundError(ShelfServiceError):
     def __init__(
         self,
         message: str = (
-            "Эталон (лист A4 или линейка) не найден на фото. Положите эталон в ту же плоскость, "
-            "что и корешки, чтобы он был виден целиком, или укажите масштаб вручную (px/см)."
+            "Эталон (лист A4) не найден на фото. Положите его в ту же плоскость, "
+            "что и корешки, целиком в кадре, или укажите масштаб вручную (px/см)."
         ),
     ) -> None:
         super().__init__(message, code="reference_not_found", status_code=422)
@@ -360,14 +360,13 @@ class ShelfAnalyzer:
                 "px_per_cm": measurement.round3(scale),
             }
             advice.append(
-                f"Масштаб откалиброван по эталону: {ref.width:.0f} px соответствуют "
+                f"Масштаб по эталону: {ref.width:.0f} px = "
                 f"{measurement.fmt_cm(reference_cm)} см ({scale:.3f} px/см)."
             )
             usable_refs = [r for r in references if r.width >= measurement.MIN_REFERENCE_WIDTH_PX]
             if len(usable_refs) > 1:
                 advice.append(
-                    f"Найдено эталонов: {len(usable_refs)} — использован самый уверенный. "
-                    "Лучше, чтобы эталон в кадре был один."
+                    f"Эталонов в кадре: {len(usable_refs)} — взят самый уверенный. Лучше, чтобы лист A4 был один."
                 )
             if manual_px_per_cm:
                 advice.append("Ручной масштаб не использован: эталон найден на фото.")
@@ -389,13 +388,13 @@ class ShelfAnalyzer:
                 {
                     "code": "reference_not_found",
                     "message": (
-                        "Эталон не найден на фото — использован масштаб, введённый вручную. "
+                        "Лист A4 не найден — использован ручной масштаб. "
                         "Точность результата зависит от правильности этого значения."
                     ),
                     "shelf_index": None,
                 }
             )
-            advice.append(f"Использован ручной масштаб: {scale:.3f} px/см (эталон в кадре не найден).")
+            advice.append(f"Использован ручной масштаб: {scale:.3f} px/см (эталон не найден).")
             return reference, scale, warnings, advice
 
         raise ReferenceNotFoundError()
@@ -412,8 +411,15 @@ class ShelfAnalyzer:
         reference_cm: float | None = None,
         manual_px_per_cm: float | None = None,
         new_book_thickness_cm: float | None = None,
+        manual_widths_cm: Sequence[float | None] | None = None,
     ) -> dict[str, Any]:
-        """Полный расчёт по фото полки: детекция → калибровка → полки → вердикт."""
+        """Полный расчёт по фото полки: детекция → калибровка → полки → вердикт.
+
+        manual_widths_cm — необязательные ручные длины полок (см) в порядке линий:
+        элемент None или отсутствие элемента означают автоматический расчёт.
+        Учитываются только корешки (book_spine); лист A4 (reference_object) в
+        «занято» не входит.
+        """
         image = decode_image(image_bytes)
         width, height = image.size
         detections, books, references = self._detect(image)
@@ -426,6 +432,9 @@ class ShelfAnalyzer:
         shelves: list[dict[str, Any]] = []
         for index, raw_line in enumerate(lines):
             line = measurement.ShelfLine(raw_line.x1, raw_line.y1, raw_line.x2, raw_line.y2)
+            manual_width = None
+            if manual_widths_cm is not None and index < len(manual_widths_cm):
+                manual_width = manual_widths_cm[index]
             shelf, shelf_warnings = measurement.measure_shelf(
                 index,
                 line,
@@ -433,6 +442,7 @@ class ShelfAnalyzer:
                 scale,
                 width,
                 height,
+                manual_width_cm=manual_width,
                 tolerance_ratio=self.settings.tolerance_ratio,
                 tolerance_min_px=self.settings.tolerance_min_px,
                 tilt_warning_deg=self.settings.tilt_warning_deg,
@@ -441,29 +451,24 @@ class ShelfAnalyzer:
             warnings.extend(shelf_warnings)
 
         for shelf in shelves:
+            manual_note = " (длина вручную)" if shelf.get("width_source") == "manual" else ""
             if shelf["book_count"] > 0:
                 advice.append(
-                    f"Полка {shelf['index'] + 1}: корешков — {shelf['book_count']}, "
+                    f"Полка {shelf['index'] + 1}{manual_note}: корешков — {shelf['book_count']}, "
                     f"занято {measurement.fmt_cm(shelf['occupied_cm'])} см, "
                     f"свободно {measurement.fmt_cm(shelf['free_cm'])} см."
                 )
             else:
                 advice.append(
-                    f"Полка {shelf['index'] + 1}: корешки не найдены. Проведите линию по нижней кромке книг "
-                    "и убедитесь, что эталон лежит в той же плоскости."
+                    f"Полка {shelf['index'] + 1}: корешки не найдены — проверьте линию по нижней кромке и эталон."
                 )
-        if len(shelves) > 1:
-            advice.append(
-                "Корешок относится к полке, если нижний центр его рамки попадает в полосу вокруг линии, "
-                "а x-центр — между концами линии."
-            )
+        advice.append("«Занято» — сумма толщин корешков; лист A4 (эталон) в него не входит.")
         if any(w["code"] in {"line_tilted", "shelf_overfilled"} for w in warnings):
             advice.append(
-                "Есть предупреждения по геометрии кадра: переснимите полку строго под прямым углом "
-                "или проверьте линию и эталон."
+                "Есть предупреждения по геометрии: переснимите полку строго под прямым углом или проверьте линию и эталон."
             )
         advice.append(
-            "Толщина корешка не определяет однозначно число страниц: она зависит от типа бумаги. "
+            "Толщина корешка не равна однозначно числу страниц — зависит от типа бумаги. "
             "Сервис оценивает толщину и свободное место."
         )
         advice.append(
@@ -513,42 +518,30 @@ class ShelfAnalyzer:
         if not books:
             raise BookNotFoundError()
 
-        # В кадре с новой книгой она занимает основную часть площади корешка,
-        # поэтому выбираем самый крупный корешок (при равенстве — более уверенный).
-        book = max(books, key=lambda d: (d.area, d.confidence))
-        thickness = book.width / scale
+        # Нумеруем корешки слева направо (книга 1, книга 2, …) и считаем толщину
+        # каждого. Основной корешок (совместимость) — самый крупный в кадре.
+        ordered = sorted(books, key=lambda d: (d.x_center, d.y1))
+        primary_pos = max(range(len(ordered)), key=lambda i: (ordered[i].area, ordered[i].confidence))
+        measured = measurement.measure_book_spines(ordered, scale, width, height)
+        primary_book = measured[primary_pos]
 
-        if len(books) > 1:
+        if len(measured) > 1:
             advice.append(
-                f"Найдено корешков: {len(books)} — выбран самый крупный в кадре. "
-                "Для точного замера фотографируйте одну книгу."
+                f"Найдено корешков: {len(measured)} — толщина посчитана для каждого, выберите книгу в списке."
             )
-        advice.append(f"Толщина выбранного корешка: {measurement.fmt_cm(thickness)} см.")
+        advice.append(f"Толщина выбранного корешка: {measurement.fmt_cm(primary_book['thickness_cm'])} см.")
+        advice.append("Если эталон и корешок на разной глубине, масштаб и толщина искажены.")
         advice.append(
-            "Если эталон и корешок лежат на разной высоте от камеры (разная глубина), "
-            "масштаб и толщина будут искажены."
-        )
-        advice.append(
-            "Толщина корешка не определяет однозначно число страниц: она зависит от типа бумаги. "
-            "Сервис оценивает толщину и свободное место."
+            "Толщина корешка не равна однозначно числу страниц — зависит от типа бумаги."
         )
 
         return {
-            "thickness_cm": measurement.round2(thickness),
+            "thickness_cm": primary_book["thickness_cm"],
             "reference_px_per_cm": measurement.round3(scale),
             "reference": reference,
-            "book": {
-                "bbox": [round(book.x1, 1), round(book.y1, 1), round(book.x2, 1), round(book.y2, 1)],
-                "bbox_norm": [
-                    round(book.x1 / width, 5),
-                    round(book.y1 / height, 5),
-                    round(book.x2 / width, 5),
-                    round(book.y2 / height, 5),
-                ],
-                "confidence": measurement.round3(book.confidence),
-                "thickness_cm": measurement.round2(thickness),
-                "width_px": round(book.width, 1),
-            },
+            "book": primary_book,
+            "book_count": len(measured),
+            "books": measured,
             "image_size": {"width": width, "height": height},
             "detections": [measurement.detection_to_dict(d, width, height) for d in detections],
             "warnings": warnings,

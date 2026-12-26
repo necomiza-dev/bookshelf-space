@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 MAX_SHELVES = 20  # защита от случайных сотен линий в одном запросе
+MIN_SHELF_WIDTH_CM = 0.5
+MAX_SHELF_WIDTH_CM = 1000.0
 
 
 # --------------------------------------------------------------------------- #
@@ -70,6 +73,48 @@ def parse_lines_json(raw: str) -> list[ShelfLineIn]:
     return lines
 
 
+def parse_manual_widths_json(
+    raw: str | None, expected_count: int | None = None
+) -> list[float | None] | None:
+    """Разобрать необязательное поле `manual_shelf_widths_cm` — JSON-массив длин полок.
+
+    Пример: ``[null, 75.5]`` — для первой полки длина автоматическая, для второй 75.5 см.
+    Пустая строка/None означают, что ручные длины не заданы.
+    """
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError(
+            "Поле manual_shelf_widths_cm должно быть корректной JSON-строкой с массивом длин полок."
+        ) from exc
+    if not isinstance(data, list) or not data:
+        raise ValueError("Поле manual_shelf_widths_cm должно быть непустым массивом вида [null, 75.5].")
+    if len(data) > MAX_SHELVES:
+        raise ValueError(f"Слишком много длин полок: максимум {MAX_SHELVES} за один запрос.")
+    if expected_count is not None and len(data) != expected_count:
+        raise ValueError(
+            f"Ручных длин полок должно быть столько же, сколько линий ({expected_count}), "
+            f"а передано {len(data)}."
+        )
+    widths: list[float | None] = []
+    for number, item in enumerate(data, start=1):
+        if item is None:
+            widths.append(None)
+            continue
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValueError(f"Полка {number}: длина должна быть числом или null.")
+        value = float(item)
+        if not math.isfinite(value) or not (MIN_SHELF_WIDTH_CM <= value <= MAX_SHELF_WIDTH_CM):
+            raise ValueError(
+                f"Полка {number}: длина полки должна быть от {MIN_SHELF_WIDTH_CM:g} "
+                f"до {MAX_SHELF_WIDTH_CM:g} см."
+            )
+        widths.append(round(value, 2))
+    return widths
+
+
 # --------------------------------------------------------------------------- #
 # Ответы
 # --------------------------------------------------------------------------- #
@@ -109,6 +154,10 @@ class ShelfOut(BaseModel):
     line_angle_deg: float = Field(description="Наклон линии к горизонту, градусы (0 — горизонталь)")
     width_px: float
     width_cm: float
+    width_source: Literal["auto", "manual"] = Field(
+        default="auto",
+        description="Откуда ширина полки: auto — расчёт по масштабу, manual — введена вручную",
+    )
     occupied_cm: float
     free_cm: float
     book_count: int
@@ -146,6 +195,7 @@ class NewBookVerdict(BaseModel):
 
 
 class BookOut(BaseModel):
+    index: int = Field(ge=1, description="Порядковый номер корешка на фото слева направо (с 1)")
     bbox: list[float]
     bbox_norm: list[float]
     confidence: float
@@ -192,6 +242,7 @@ class ShelfResponse(BaseModel):
                         "line_angle_deg": 0.0,
                         "width_px": 2325.6,
                         "width_cm": 81.4,
+                        "width_source": "auto",
                         "occupied_cm": 59.6,
                         "free_cm": 21.8,
                         "book_count": 17,
@@ -254,13 +305,25 @@ class BookResponse(BaseModel):
                     "width_px": 2058.0,
                     "px_per_cm": 98.0,
                 },
+                "book_count": 1,
                 "book": {
+                    "index": 1,
                     "bbox": [1000.0, 1900.0, 1240.0, 2150.0],
                     "bbox_norm": [0.2451, 0.6209, 0.3039, 0.7026],
                     "confidence": 0.91,
                     "thickness_cm": 2.45,
                     "width_px": 240.0,
                 },
+                "books": [
+                    {
+                        "index": 1,
+                        "bbox": [1000.0, 1900.0, 1240.0, 2150.0],
+                        "bbox_norm": [0.2451, 0.6209, 0.3039, 0.7026],
+                        "confidence": 0.91,
+                        "thickness_cm": 2.45,
+                        "width_px": 240.0,
+                    }
+                ],
                 "image_size": {"width": 4080, "height": 3060},
                 "detections": [_example_detection()],
                 "warnings": [],
@@ -272,10 +335,12 @@ class BookResponse(BaseModel):
         }
     )
 
-    thickness_cm: float = Field(description="Толщина выбранного корешка, см")
+    thickness_cm: float = Field(description="Толщина основного (самого крупного) корешка, см")
     reference_px_per_cm: float = Field(description="Масштаб, px/см")
     reference: ReferenceOut
-    book: BookOut
+    book: BookOut = Field(description="Основной корешок — самый крупный в кадре (совместимость)")
+    book_count: int = Field(description="Сколько корешков найдено на фото новой книги")
+    books: list[BookOut] = Field(description="Все найденные корешки слева направо со своей толщиной")
     image_size: ImageSize
     detections: list[DetectionOut]
     warnings: list[WarningOut]

@@ -219,23 +219,30 @@ def measure_shelf(
     image_width: int,
     image_height: int,
     *,
+    manual_width_cm: float | None = None,
     tolerance_ratio: float = 0.02,
     tolerance_min_px: float = 10.0,
     tilt_warning_deg: float = TILT_WARNING_DEG,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Посчитать одну полку.
 
+    manual_width_cm — необязательная ручная длина полки в см (если пользователь
+    считает, что авто-расчёт по масштабу неверен). Занятое место при этом не
+    меняется, а свободное = max(0, ручная длина − занято).
+
     Возвращает (словарь полки для ответа API, список предупреждений).
     Предупреждения содержат code/message/shelf_index.
     """
     if px_per_cm <= 0:
         raise ValueError("px_per_cm должен быть положительным")
+    if manual_width_cm is not None and manual_width_cm <= 0:
+        raise ValueError("manual_width_cm должен быть положительным")
 
     line_px = line_to_px(line, image_width, image_height)
     angle = line_angle_deg(line_px)
     tol = tolerance_px(image_height, tolerance_ratio, tolerance_min_px)
     width_px = line_horizontal_px(line_px)
-    width_cm = width_px / px_per_cm
+    auto_width_cm = width_px / px_per_cm
 
     selected, _ = select_books_for_shelf(
         books,
@@ -269,7 +276,8 @@ def measure_shelf(
 
     # Считаем по округлённым до 0,01 см значениям, чтобы в интерфейсе
     # «ширина − занято = свободно» сходилось без расхождений на 0,01 см.
-    width_r = round2(width_cm)
+    width_source = "manual" if manual_width_cm is not None else "auto"
+    width_r = round2(manual_width_cm) if manual_width_cm is not None else round2(auto_width_cm)
     occupied_r = round2(occupied_r)
     overfilled = occupied_r > width_r
     free_r = round2(max(0.0, width_r - occupied_r))
@@ -318,6 +326,7 @@ def measure_shelf(
         "line_angle_deg": round1(angle),
         "width_px": round1(width_px),
         "width_cm": width_r,
+        "width_source": width_source,
         "occupied_cm": occupied_r,
         "free_cm": free_r,
         "book_count": len(shelf_books),
@@ -326,6 +335,41 @@ def measure_shelf(
         "warning": " ".join(w["message"] for w in warnings) or None,
     }
     return shelf, warnings
+
+
+def measure_book_spines(
+    books: Sequence[Detection],
+    px_per_cm: float,
+    image_width: int,
+    image_height: int,
+) -> list[dict[str, Any]]:
+    """Посчитать толщину каждого найденного корешка (слева направо, с 1).
+
+    Используется для фото новой книги, когда в кадре несколько книг: у каждой
+    своя рамка и своя толщина = ширина рамки / px_per_cm.
+    """
+    if px_per_cm <= 0:
+        raise ValueError("px_per_cm должен быть положительным")
+
+    ordered = sorted(books, key=lambda d: (d.x_center, d.y1))
+    measured: list[dict[str, Any]] = []
+    for number, det in enumerate(ordered, start=1):
+        measured.append(
+            {
+                "index": number,
+                "bbox": [round(det.x1, 1), round(det.y1, 1), round(det.x2, 1), round(det.y2, 1)],
+                "bbox_norm": [
+                    round(det.x1 / image_width, 5),
+                    round(det.y1 / image_height, 5),
+                    round(det.x2 / image_width, 5),
+                    round(det.y2 / image_height, 5),
+                ],
+                "confidence": round3(det.confidence),
+                "thickness_cm": round2(det.width / px_per_cm),
+                "width_px": round1(det.width),
+            }
+        )
+    return measured
 
 
 def decide_fit(thickness_cm: float, free_cm: float) -> dict[str, Any]:

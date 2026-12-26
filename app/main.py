@@ -27,6 +27,7 @@ from .schemas import (
     ErrorResponse,
     ShelfResponse,
     parse_lines_json,
+    parse_manual_widths_json,
 )
 
 logging.basicConfig(
@@ -57,7 +58,7 @@ def create_app() -> FastAPI:
         version=__version__,
         description=(
             "Детектирование книжных корешков на фото полки (YOLO26n), калибровка масштаба "
-            "по эталону (A4 или линейка) и оценка занятого/свободного места в сантиметрах."
+            "по листу A4 и оценка занятого/свободного места в сантиметрах."
         ),
         lifespan=lifespan,
     )
@@ -132,7 +133,7 @@ def create_app() -> FastAPI:
     ) -> None:
         if reference_cm is not None and not (0.5 <= reference_cm <= 500.0):
             raise ShelfServiceError(
-                "reference_cm должен быть в диапазоне 0.5…500 см (A4 портрет — 21, альбом — 29.7).",
+                "reference_cm должен быть в диапазоне 0.5…500 см (A4: 21 — портрет, 29.7 — альбом).",
                 code="invalid_reference_cm",
             )
         if manual_px_per_cm is not None and not (0.1 <= manual_px_per_cm <= 10000.0):
@@ -179,6 +180,14 @@ def create_app() -> FastAPI:
             None,
             description="Толщина новой книги, см. Если передана — в ответе будет вердикт new_book для первой полки.",
         ),
+        manual_shelf_widths_cm: str | None = Form(
+            None,
+            description=(
+                'JSON-массив ручных длин полок в см по порядку линий: [null, 75.5]. '
+                "null — автоматический расчёт по масштабу."
+            ),
+            examples=['[null, 75.5]'],
+        ),
     ) -> ShelfResponse:
         """Детекция корешков и эталона, калибровка px/см и расчёт по каждой линии."""
         cfg = get_settings()
@@ -187,6 +196,10 @@ def create_app() -> FastAPI:
             parsed_lines = parse_lines_json(lines)
         except ValueError as exc:
             raise ShelfServiceError(str(exc), code="invalid_lines", status_code=422) from exc
+        try:
+            manual_widths = parse_manual_widths_json(manual_shelf_widths_cm, len(parsed_lines))
+        except ValueError as exc:
+            raise ShelfServiceError(str(exc), code="invalid_shelf_width", status_code=422) from exc
         check_optional_params(reference_cm, manual_px_per_cm, new_book_thickness_cm)
 
         result = await run_in_threadpool(
@@ -196,6 +209,7 @@ def create_app() -> FastAPI:
             reference_cm=reference_cm,
             manual_px_per_cm=manual_px_per_cm,
             new_book_thickness_cm=new_book_thickness_cm,
+            manual_widths_cm=manual_widths,
         )
         return ShelfResponse.model_validate(result)
 
@@ -217,7 +231,7 @@ def create_app() -> FastAPI:
             description="Ручной масштаб, px/см. Используется только если эталон не найден моделью.",
         ),
     ) -> BookResponse:
-        """Масштаб по эталону → толщина самого крупного корешка в кадре."""
+        """Масштаб по листу A4 → толщина каждого найденного корешка (основной — самый крупный)."""
         cfg = get_settings()
         data = await read_upload(image, cfg)
         check_optional_params(reference_cm, manual_px_per_cm)
