@@ -83,6 +83,7 @@
     bookCanvas: $('bookCanvas'),
     bookBusy: $('bookBusy'),
     bookBusyLabel: $('bookBusyLabel'),
+    bookPickNote: $('bookPickNote'),
     bookThickness: $('bookThickness'),
     bookManualBadge: $('bookManualBadge'),
     bookManualNote: $('bookManualNote'),
@@ -95,6 +96,8 @@
     btnApplyThickness: $('btnApplyThickness'),
     btnCancelThickness: $('btnCancelThickness'),
     bookEditHint: $('bookEditHint'),
+    btnPickThickness: $('btnPickThickness'),
+    btnPickThicknessText: $('btnPickThicknessText'),
     bookSummary: $('bookSummary'),
     bookVerdict: $('bookVerdict'),
     bookWarnings: $('bookWarnings'),
@@ -137,6 +140,10 @@
     bookRotating: false,      // идёт подготовка повёрнутого файла
     bookRotateSeq: 0,         // защита от устаревших асинхронных поворотов
     bookManualThickness: null, // ручная толщина, см; null — авто-оценка ИИ
+    bookManualPoints: null,    // {a:{x,y}, b:{x,y}} — замер по двум точкам на фото (0..1)
+    bookPointMode: false,      // на фото выбираются две точки для замера толщины
+    bookPointA: null,          // первая точка замера (0..1), ждём вторую
+    bookPointError: '',        // ошибка замера по точкам (подсказка под фото)
     bookEditOpen: false,      // открыта форма ручного ввода толщины
     book: null,
     bookBusy: false,
@@ -543,7 +550,7 @@
   }
 
   // ------------------------------------------------------------------ //
-  // Канвас новой книги: только показ фото и рамок (без интерактива)
+  // Канвас новой книги: фото с рамками; в режиме замера — выбор двух точек
   // ------------------------------------------------------------------ //
 
   function resizeBookCanvas() {
@@ -608,9 +615,23 @@
       drawTag(ctx, `эталон${conf}`, box.x + box.w / 2, box.y - 3, tokens, 'below', view);
     }
 
-    // Корешок новой книги: сплошная рамка Teal и толщина под рамкой.
+    const normToCss = (p) => ({ x: r.x + p.x * r.w, y: r.y + p.y * r.h });
+    const picking = state.bookPointMode;
+
+    // Корешок новой книги: пока идёт выбор двух точек, рамки корешка скрываем,
+    // чтобы не отвлекали. После замера по точкам вместо рамки ИИ показываем
+    // отрезок A–B с маркерами и толщину; иначе — сплошная рамка Teal.
+    const manualPoints = state.bookManualPoints;
     const bookBox = data.book && data.book.bbox;
-    if (Array.isArray(bookBox) && bookBox.length === 4) {
+    if (!picking && manualPoints && manualPoints.a && manualPoints.b) {
+      const a = normToCss(manualPoints.a);
+      const b = normToCss(manualPoints.b);
+      drawSegment(ctx, a, b, tokens.teal, tokens.photoScrim, 3);
+      drawMarker(ctx, a, 'A', tokens.gold, tokens, 9);
+      drawMarker(ctx, b, 'B', tokens.teal, tokens, 9);
+      const label = `корешок · ${fmtCm(effectiveBookThickness())} см · вручную`;
+      drawTag(ctx, label, (a.x + b.x) / 2, Math.max(a.y, b.y) + 8, tokens, 'under', view);
+    } else if (!picking && Array.isArray(bookBox) && bookBox.length === 4) {
       const box = boxFromBbox(bookBox);
       ctx.save();
       ctx.strokeStyle = tokens.teal;
@@ -629,6 +650,22 @@
         'under',
         view
       );
+    }
+
+    // Режим выбора двух точек: первая точка A и горизонтальная направляющая
+    // на её уровне — вторая точка ставится на той же высоте у другой границы.
+    if (picking && state.bookPointA) {
+      const a = normToCss(state.bookPointA);
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = tokens.teal;
+      ctx.beginPath();
+      ctx.moveTo(r.x + 2, a.y);
+      ctx.lineTo(r.x + r.w - 2, a.y);
+      ctx.stroke();
+      ctx.restore();
+      drawMarker(ctx, a, 'A', tokens.gold, tokens, 10);
     }
   }
 
@@ -662,11 +699,28 @@
     return { x: clamp01(nx), y: clamp01(ny) };
   }
 
+  /** Экранные координаты указателя → нормированные 0..1 на фото новой книги. */
+  function bookPointerToNormalized(event) {
+    const view = state.bookView;
+    const img = state.bookImg;
+    if (!view || !view.w || !view.h || !img) return null;
+    const r = containRect(img, view);
+    if (!r) return null;
+    const rect = dom.bookCanvas.getBoundingClientRect();
+    const nx = (event.clientX - rect.left - r.x) / r.w;
+    const ny = (event.clientY - rect.top - r.y) / r.h;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+      return null; // касание вне изображения (поля вписывания)
+    }
+    return { x: clamp01(nx), y: clamp01(ny) };
+  }
+
   // ------------------------------------------------------------------ //
   // Взаимодействие с канвасом: pointerdown/pointerup (мышь + сенсор + перо)
   // ------------------------------------------------------------------ //
 
   let press = null;
+  let bookPress = null;
 
   function handleTap(point) {
     let idx = state.active;
@@ -762,6 +816,42 @@
     });
 
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+    // Ручной замер толщины: два коротких касания/клика по фото новой книги.
+    const bookCanvas = dom.bookCanvas;
+    bookCanvas.addEventListener('pointerdown', (event) => {
+      if (!state.bookPointMode) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      bookPress = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      try {
+        bookCanvas.setPointerCapture(event.pointerId);
+      } catch (err) {
+        /* не критично */
+      }
+    });
+
+    bookCanvas.addEventListener('pointerup', (event) => {
+      if (!bookPress || bookPress.id !== event.pointerId) return;
+      const dx = event.clientX - bookPress.x;
+      const dy = event.clientY - bookPress.y;
+      bookPress = null;
+      try {
+        bookCanvas.releasePointerCapture(event.pointerId);
+      } catch (err) {
+        /* не критично */
+      }
+      if (!state.bookPointMode) return;
+      // Свайп/перетаскивание — не точка: ставим только короткое касание без сдвига.
+      if (Math.hypot(dx, dy) > 14) return;
+      const point = bookPointerToNormalized(event);
+      if (!point) return; // касание мимо изображения (поля вписывания)
+      handleBookPointTap(point);
+    });
+
+    bookCanvas.addEventListener('pointercancel', () => {
+      bookPress = null;
+    });
 
     if ('ResizeObserver' in window) {
       const observer = new ResizeObserver(() => resizeCanvas());
@@ -993,6 +1083,12 @@
 
   async function requestBook() {
     if (!state.bookFile) return;
+    // Новый расчёт — выходим из ручной формы и режима выбора точек:
+    // результат относится к новому снимку/повороту, старые точки не актуальны.
+    cancelBookPicking();
+    bookPress = null;
+    state.bookEditOpen = false;
+    resetBookEditHint();
     if (state.bookAbort) state.bookAbort.abort();
 
     const seq = ++state.bookSeq;
@@ -1124,6 +1220,9 @@
       state.bookRotation = 0;
       state.bookRotating = false;
       state.bookManualThickness = null;
+      state.bookManualPoints = null;
+      cancelBookPicking();
+      bookPress = null;
       state.bookEditOpen = false;
       state.bookImg = img;
       state.bookFile = file;
@@ -1451,6 +1550,7 @@
     dom.bookStage.setAttribute('data-empty', img ? 'false' : 'true');
     dom.bookBusy.hidden = !(busy || state.bookRotating);
     dom.bookBusyLabel.textContent = state.bookRotating ? 'Поворачиваем…' : 'Измеряем…';
+    updateBookPickUI(ready);
 
     const canRotate = !!state.bookOriginalImg && !busy && !state.bookRotating;
     dom.bookRotateLeft.disabled = !canRotate;
@@ -1540,6 +1640,7 @@
 
   function openBookEdit() {
     if (!state.book || state.bookBusy || state.bookError) return;
+    cancelBookPicking();
     const thickness = effectiveBookThickness();
     state.bookEditOpen = true;
     dom.bookThicknessInput.value = thickness != null ? String(thickness) : '';
@@ -1550,10 +1651,12 @@
   }
 
   function closeBookEdit(options = {}) {
-    if (!state.bookEditOpen) return;
+    if (!state.bookEditOpen && !state.bookPointMode) return;
+    cancelBookPicking();
     state.bookEditOpen = false;
     resetBookEditHint();
     renderBook();
+    scheduleDraw();
     if (options.refocus) dom.btnEditThickness.focus();
   }
 
@@ -1572,6 +1675,8 @@
       return;
     }
     const manual = round2(value);
+    cancelBookPicking();
+    state.bookManualPoints = null;
     state.bookManualThickness = manual;
     state.bookEditOpen = false;
     resetBookEditHint();
@@ -1581,13 +1686,133 @@
   }
 
   function clearManualThickness() {
-    if (state.bookManualThickness == null || state.bookBusy) return;
+    if ((state.bookManualThickness == null && !state.bookManualPoints) || state.bookBusy) return;
+    cancelBookPicking();
+    state.bookManualPoints = null;
     state.bookManualThickness = null;
     state.bookEditOpen = false;
     resetBookEditHint();
     renderAll();
     dom.btnEditThickness.focus();
     toast(state.book ? `Возвращена авто-оценка ИИ: ${fmtCm(state.book.thickness_cm)} см.` : 'Возвращена авто-оценка ИИ.');
+  }
+
+  // ------------------------------------------------------------------ //
+  // Ручной замер толщины двумя точками на фото новой книги
+  // ------------------------------------------------------------------ //
+
+  /** Масштаб фото новой книги (px/см) — нужен, чтобы перевести расстояние между точками в см. */
+  function bookScaleForPick() {
+    const scale = state.book && Number(state.book.reference_px_per_cm);
+    return Number.isFinite(scale) && scale > 0 ? scale : null;
+  }
+
+  /** Сбросить режим выбора точек и незавершённый замер (состояние, без перерисовки). */
+  function cancelBookPicking() {
+    state.bookPointMode = false;
+    state.bookPointA = null;
+    state.bookPointError = '';
+    bookPress = null;
+  }
+
+  function bookPickDefaultNote() {
+    const scale = bookScaleForPick();
+    const scaleText = scale ? ` Масштаб: ${fmt2(scale)} px/см.` : '';
+    if (state.bookPointA) {
+      return `Первая точка отмечена. Коснитесь второй границы корешка — толщина посчитается по расстоянию между точками.${scaleText}`;
+    }
+    return `Коснитесь двух точек на границах корешка новой книги (слева и справа) — по расстоянию между ними посчитается толщина.${scaleText}`;
+  }
+
+  function bookPickText() {
+    if (!state.bookPointMode) return 'Отметить 2 точки на фото';
+    return state.bookPointA ? 'Начать заново' : 'Отменить отметку на фото';
+  }
+
+  /** Синхронизировать подсказку под фото, кнопку и интерактивность канваса. */
+  function updateBookPickUI(ready) {
+    const canPick = !!ready && !!bookScaleForPick() && !state.bookBusy;
+    const picking = canPick && state.bookPointMode;
+    dom.bookStage.classList.toggle('is-picking', picking);
+    const showNote = canPick && (state.bookPointMode || !!state.bookPointError);
+    dom.bookPickNote.hidden = !showNote;
+    dom.bookPickNote.classList.toggle('is-error', !!state.bookPointError);
+    dom.bookPickNote.textContent = state.bookPointError || (showNote ? bookPickDefaultNote() : '');
+    dom.btnPickThickness.disabled = !canPick;
+    dom.btnPickThickness.setAttribute('aria-pressed', state.bookPointMode ? 'true' : 'false');
+    dom.btnPickThicknessText.textContent = bookPickText();
+  }
+
+  /** Включить/переключить/отменить режим выбора двух точек на фото. */
+  function onPickThicknessClick() {
+    if (!state.book || state.bookBusy) return;
+    if (!bookScaleForPick()) {
+      toast('Не удалось определить масштаб фото — введите толщину числом.');
+      return;
+    }
+    if (!state.bookPointMode) {
+      state.bookPointMode = true;
+      state.bookPointA = null;
+      state.bookPointError = '';
+      bookPress = null;
+    } else if (state.bookPointA) {
+      // «Начать заново»: сбрасываем первую точку, но остаёмся в режиме выбора.
+      state.bookPointA = null;
+      state.bookPointError = '';
+    } else {
+      cancelBookPicking();
+    }
+    updateBookPickUI(true);
+    scheduleDraw();
+  }
+
+  function handleBookPointTap(point) {
+    if (!state.bookPointMode || !state.book || !state.bookImg) return;
+    const scale = bookScaleForPick();
+    if (!scale) return;
+    state.bookPointError = '';
+    const a = state.bookPointA;
+    if (!a) {
+      state.bookPointA = point;
+      updateBookPickUI(true);
+      scheduleDraw();
+      return;
+    }
+    const naturalWidth = state.bookImg.naturalWidth || 0;
+    const thickness = round2((Math.abs(point.x - a.x) * naturalWidth) / scale);
+    if (thickness < 0.01) {
+      state.bookPointError = 'Точки получились слишком близко: толщина меньше 0,01 см. Коснитесь второй точки дальше от первой.';
+      updateBookPickUI(true);
+      scheduleDraw();
+      return;
+    }
+    if (thickness > 100) {
+      state.bookPointError = 'Точки получились слишком далеко: толщина больше 100 см. Отметьте первую точку заново.';
+      state.bookPointA = null;
+      updateBookPickUI(true);
+      scheduleDraw();
+      return;
+    }
+    state.bookManualPoints = { a: { x: a.x, y: a.y }, b: { x: point.x, y: point.y } };
+    state.bookManualThickness = thickness;
+    state.bookPointMode = false;
+    state.bookPointA = null;
+    state.bookPointError = '';
+    state.bookEditOpen = false;
+    resetBookEditHint();
+    renderAll();
+    dom.btnEditThickness.focus();
+    toast(`Толщина по двум точкам: ${fmtCm(thickness)} см.`);
+  }
+
+  /** Перевести нормированную точку на фото при повороте на delta (по часовой стрелке). */
+  function rotateNormalizedPoint(point, delta) {
+    const x = clamp01(point.x);
+    const y = clamp01(point.y);
+    if (delta === 90) return { x: clamp01(1 - y), y: x };
+    if (delta === 180) return { x: clamp01(1 - x), y: clamp01(1 - y) };
+    if (delta === 270) return { x: y, y: clamp01(1 - x) };
+    return { x, y };
   }
 
   // ------------------------------------------------------------------ //
@@ -1687,11 +1912,20 @@
     }
 
     const previousRotatedUrl = state.bookRotatedUrl;
+    const previousRotation = state.bookRotation;
+    const pointDelta = ((rotation - previousRotation) % 360 + 360) % 360;
     state.bookRotating = false;
     state.bookRotation = rotation;
     state.bookImg = nextImg;
     state.bookFile = nextFile;
     state.bookRotatedUrl = rotation === 0 ? null : nextUrl;
+    // Точки ручного замера толщины переносятся вместе с повёрнутым фото.
+    if (state.bookManualPoints && state.bookManualPoints.a && state.bookManualPoints.b) {
+      state.bookManualPoints = {
+        a: rotateNormalizedPoint(state.bookManualPoints.a, pointDelta),
+        b: rotateNormalizedPoint(state.bookManualPoints.b, pointDelta),
+      };
+    }
     // Старый результат относится к прежней ориентации — сбрасываем его.
     state.book = null;
     state.bookError = null;
@@ -1744,6 +1978,7 @@
     dom.btnEditThickness.addEventListener('click', openBookEdit);
     dom.btnCancelThickness.addEventListener('click', () => closeBookEdit({ refocus: true }));
     dom.btnAutoThickness.addEventListener('click', clearManualThickness);
+    dom.btnPickThickness.addEventListener('click', onPickThicknessClick);
     dom.bookEditForm.addEventListener('submit', applyManualThickness);
     dom.bookThicknessInput.addEventListener('input', () => {
       resetBookEditHint();
@@ -1752,6 +1987,13 @@
       if (event.key !== 'Escape') return;
       event.preventDefault();
       closeBookEdit({ refocus: true });
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !state.bookPointMode) return;
+      event.preventDefault();
+      cancelBookPicking();
+      updateBookPickUI(!!state.book && !state.bookBusy && !state.bookError);
+      scheduleDraw();
     });
 
     dom.refCm.addEventListener('input', () => onReferenceLengthChanged(false));

@@ -337,6 +337,7 @@
           <canvas id="bookCanvas" role="img" aria-label="Фото корешка новой книги; после расчёта — с рамками эталона и выбранного корешка"></canvas>
           <div class="canvas-busy" id="bookBusy" hidden><span class="spinner spinner--sm" aria-hidden="true"></span><span id="bookBusyLabel">Измеряем…</span></div>
         </div>
+        <p class="book-pick-note" id="bookPickNote" role="status" aria-live="polite" hidden></p>
 
         <div class="book-result" id="bookResult" hidden>
           <div class="book-number">
@@ -364,6 +365,14 @@
                 <button class="btn btn--ghost btn--compact" id="btnCancelThickness" type="button">Отмена</button>
               </div>
               <p class="book-edit-hint" id="bookEditHint" aria-live="polite">От 0,01 до 100 см. Вердикт по полке пересчитается.</p>
+              <div class="book-edit-or" aria-hidden="true"><span>или измерьте по фото</span></div>
+              <button class="btn btn--ghost btn--compact book-pick-btn" id="btnPickThickness" type="button" aria-pressed="false" aria-controls="bookPickNote">
+                <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                  <path d="M4 12h16"/>
+                  <path d="M7 7.5v9M17 7.5v9"/>
+                </svg>
+                <span id="btnPickThicknessText">Отметить 2 точки на фото</span>
+              </button>
             </form>
           </div>
           <p class="book-summary" id="bookSummary"></p>
@@ -382,7 +391,7 @@
           <ul class="advice-list advice-list--compact" id="bookAdvice"></ul>
         </div>
 
-        <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — она зависит от типа бумаги. Сервис оценивает именно толщину и свободное место. Если ИИ ошибся с толщиной, нажмите «Уточнить толщину вручную» — вердикт по полке пересчитается.</p>
+        <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — она зависит от типа бумаги. Сервис оценивает именно толщину и свободное место. Если ИИ ошибся с толщиной, нажмите «Уточнить толщину вручную» — впишите значение или отметьте две точки на границах корешка на фото; вердикт по полке пересчитается.</p>
       </section>
     </div>
   </main>
