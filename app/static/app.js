@@ -104,10 +104,15 @@
     bookList: $('bookList'),
     btnAddBook: $('btnAddBook'),
     btnAddBookText: $('btnAddBookText'),
+    bookTotal: $('bookTotal'),
+    bookTotalLabel: $('bookTotalLabel'),
+    bookTotalThickness: $('bookTotalThickness'),
+    bookTotalVerdict: $('bookTotalVerdict'),
     bookEditActions: $('bookEditActions'),
     btnEditThickness: $('btnEditThickness'),
     btnEditThicknessText: $('btnEditThicknessText'),
     btnAutoThickness: $('btnAutoThickness'),
+    btnDeleteBook: $('btnDeleteBook'),
     bookEditForm: $('bookEditForm'),
     bookThicknessInput: $('bookThicknessInput'),
     btnApplyThickness: $('btnApplyThickness'),
@@ -161,6 +166,7 @@
     bookSelected: null,       // номер выбранного корешка на фото новой книги (с 1); null — выбрать основной
     bookOverrides: {},        // { [bookIndex]: { thickness: number|null, points: {a,b}|null } }
     bookExtras: [],           // книги, добавленные вручную кнопкой «Добавить и посчитать книгу»
+    bookDeleted: [],          // индексы найденных ИИ книг, удалённых пользователем (для текущего ответа)
     bookAddMode: false,        // сейчас добавляем новую книгу и отмечаем две её границы
     bookPointMode: false,      // на фото выбираются две точки для замера толщины
     bookPointA: null,          // первая точка замера (0..1), ждём вторую
@@ -699,7 +705,10 @@
         ctx.lineWidth = 2;
         ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.w - 1), Math.max(1, box.h - 1));
         ctx.restore();
-        const full = `№${item.index} · ${fmtCm(item.thickness_cm)} см`;
+        const itemThickness = effectiveBookThickness(item.index);
+        const full = itemThickness != null
+          ? `№${item.index} · ${fmtCm(itemThickness)} см`
+          : `№${item.index}`;
         const placed = drawTag(ctx, full, box.x + box.w / 2, box.y - 3, tokens, 'below', view, tagRects);
         if (!placed) {
           drawTag(ctx, `№${item.index}`, box.x + box.w / 2, box.y - 3, tokens, 'below', view, tagRects);
@@ -1152,6 +1161,9 @@
     state.bookEditOpen = false;
     resetBookEditHint();
     if (state.bookAbort) state.bookAbort.abort();
+    // Индексы корешков относятся к конкретному ответу модели: после поворота
+    // или повторного расчёта удалённые ранее книги могут получить другие номера.
+    state.bookDeleted = [];
 
     const seq = ++state.bookSeq;
     const controller = new AbortController();
@@ -1293,6 +1305,7 @@
       state.bookSelected = null;
       state.bookOverrides = {};
       state.bookExtras = [];
+      state.bookDeleted = [];
       state.book = null;
       cancelBookPicking();
       bookPress = null;
@@ -1477,10 +1490,12 @@
     return payload.book ? [payload.book] : [];
   }
 
-  /** Все корешки на фото новой книги: найденные ИИ + добавленные вручную. */
+  /** Все корешки на фото новой книги: найденные ИИ (кроме удалённых) + добавленные вручную. */
   function bookList() {
     if (!state.book) return [];
+    const hidden = new Set(state.bookDeleted);
     return serverBooks(state.book)
+      .filter((item) => !hidden.has(item.index))
       .concat(state.bookExtras)
       .sort((a, b) => Number(a.index) - Number(b.index));
   }
@@ -1514,7 +1529,9 @@
 
   function nextBookIndex() {
     let max = 0;
-    for (const item of bookList()) max = Math.max(max, Number(item.index) || 0);
+    // Учитываем и удалённые книги ИИ, чтобы новая ручная книга не заняла их номер.
+    for (const item of serverBooks(state.book)) max = Math.max(max, Number(item.index) || 0);
+    for (const item of state.bookExtras) max = Math.max(max, Number(item.index) || 0);
     for (const key of Object.keys(state.bookOverrides)) max = Math.max(max, Number(key) || 0);
     return max + 1;
   }
@@ -1616,12 +1633,96 @@
     };
   }
 
+  /** Суммарная толщина всех оставшихся книг (с учётом ручных правок, без удалённых). */
+  function bookTotals() {
+    const books = bookList();
+    if (!books.length) return { count: 0, total: null, missing: 0, manual: false };
+    let total = 0;
+    let missing = 0;
+    let manual = false;
+    for (const book of books) {
+      const thickness = effectiveBookThickness(book.index);
+      if (thickness == null) {
+        missing += 1;
+        continue;
+      }
+      total += thickness;
+      if (bookThicknessIsManual(book.index)) manual = true;
+    }
+    return {
+      count: books.length,
+      total: missing ? null : round2(total),
+      missing,
+      manual,
+    };
+  }
+
+  /** Общий вердикт: поместятся ли все оставшиеся книги вместе на выбранной полке. */
+  function computeAllVerdict(shelf, shelfIndex) {
+    const info = bookTotals();
+    if (!info.count || info.total == null) return null;
+    const free = round2(Math.max(0, shelf.free_cm));
+    const fits = info.total <= free;
+    return {
+      fits,
+      total: info.total,
+      free,
+      count: info.count,
+      shelfIndex,
+      manual: info.manual,
+      shortage: fits ? 0 : round2(info.total - free),
+    };
+  }
+
   function manualSuffix(v) {
     return v.manual ? ' (толщина вручную)' : '';
   }
 
   function renderFitBanner(shelf, shelfIndex) {
     if (!state.result) return;
+    const books = bookList();
+    if (!books.length) {
+      setVerdict(
+        dom.fitBanner,
+        'idle',
+        'Проверка новых книг',
+        'Добавьте книгу в блоке «Новая книга» — проверим, поместится ли она на выбранной полке.'
+      );
+      return;
+    }
+    // Если книг несколько, главный баннер показывает общий вердикт по сумме толщин.
+    if (books.length > 1) {
+      const all = computeAllVerdict(shelf, shelfIndex);
+      if (!all) {
+        const waitingPoints = !!state.bookPointMode && !!state.book;
+        setVerdict(
+          dom.fitBanner,
+          'idle',
+          'Проверка новых книг',
+          waitingPoints
+            ? 'Отметьте две точки на фото новой книги — общий вердикт появится сразу после замера.'
+            : 'Уточните толщину всех книг в блоке «Новая книга» — и здесь появится общий вердикт.'
+        );
+        return;
+      }
+      const manualNote = all.manual ? ' (с учётом ручных значений)' : '';
+      if (all.fits) {
+        setVerdict(
+          dom.fitBanner,
+          'fit',
+          `Все книги (${all.count} шт.) поместятся`,
+          `Суммарная толщина ${fmtCm(all.total)} см${manualNote} ≤ ${fmtCm(all.free)} см свободного места на полке ${shelfIndex + 1}.`
+        );
+      } else {
+        setVerdict(
+          dom.fitBanner,
+          'nofit',
+          `Все книги (${all.count} шт.) не поместятся`,
+          `Суммарная толщина ${fmtCm(all.total)} см${manualNote} больше свободного места (${fmtCm(all.free)} см) на полке ${shelfIndex + 1}. Не хватает ${fmtCm(all.shortage)} см.`
+        );
+      }
+      return;
+    }
     const v = computeVerdict(shelf, shelfIndex);
     if (!v) {
       const waitingPoints = !!state.bookPointMode && !!state.book;
@@ -1631,7 +1732,7 @@
         'Проверка новой книги',
         waitingPoints
           ? 'Отметьте две точки на фото новой книги — вердикт появится сразу после замера.'
-          : 'Загрузите фото корешка в блоке «Новая книга» — проверим, поместится ли она на выбранной полке.'
+          : 'Уточните толщину книги в блоке «Новая книга» — вердикт появится сразу.'
       );
       return;
     }
@@ -1879,7 +1980,23 @@
     dom.bookFileMeta.textContent = `Фото: ${file.name} · ${img.naturalWidth}×${img.naturalHeight} px · ${formatBytes(bytes)}${rot}`;
   }
 
-  /** Список «Книга 1/2…» с толщиной и вердиктом по выбранной полке. */
+  /** Иконка корзины для кнопки удаления книги в списке. */
+  function createTrashIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'btn-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  /** Список «Книга 1/2…» с толщиной, вердиктом и кнопкой удаления. */
   function renderBookList(freshData) {
     const books = bookList();
     const multiple = books.length > 1;
@@ -1889,10 +2006,12 @@
       return;
     }
     const selectedIdx = selectedBookIndex();
-    const items = books.map((item) => {
+    const rows = books.map((item) => {
       const index = item.index;
       const manual = bookThicknessIsManual(index);
       const thickness = effectiveBookThickness(index);
+      const row = el('div', 'book-item-row');
+
       const button = el('button', 'book-item');
       button.type = 'button';
       button.dataset.bookIndex = String(index);
@@ -1921,9 +2040,58 @@
         verdict.textContent = 'Нет полки для проверки';
       }
       button.appendChild(verdict);
-      return button;
+      row.appendChild(button);
+
+      const remove = el('button', 'book-item-delete');
+      remove.type = 'button';
+      remove.dataset.deleteBook = String(index);
+      remove.title = `Удалить книгу ${index}`;
+      remove.setAttribute('aria-label', `Удалить книгу ${index}`);
+      remove.appendChild(createTrashIcon());
+      row.appendChild(remove);
+      return row;
     });
-    dom.bookList.replaceChildren(...items);
+    dom.bookList.replaceChildren(...rows);
+  }
+
+  /** Блок «Все книги вместе»: суммарная толщина и общий вердикт по выбранной полке. */
+  function renderBookTotal(freshData) {
+    const info = bookTotals();
+    const multiple = info.count > 1;
+    dom.bookTotal.hidden = !multiple;
+    dom.bookTotal.classList.remove('book-total--idle', 'book-total--fit', 'book-total--nofit');
+    if (!multiple) return;
+
+    dom.bookTotalLabel.textContent = `Все книги вместе · ${info.count} шт.`;
+    const isEmpty = info.total == null;
+    dom.bookTotalThickness.textContent = isEmpty ? '—' : fmtCm(info.total);
+    if (dom.bookTotalThickness.parentElement) {
+      dom.bookTotalThickness.parentElement.classList.toggle('is-empty', isEmpty);
+    }
+    if (isEmpty) {
+      dom.bookTotal.classList.add('book-total--idle');
+      dom.bookTotalVerdict.textContent = 'Есть книга без толщины — отметьте две точки на фото или введите число.';
+      return;
+    }
+    if (!freshData) {
+      dom.bookTotal.classList.add('book-total--idle');
+      dom.bookTotalVerdict.textContent = 'Разметьте полку на фото — проверим, поместятся ли все книги вместе.';
+      return;
+    }
+    const v = computeAllVerdict(freshData.shelf, freshData.idx);
+    if (!v) {
+      dom.bookTotal.classList.add('book-total--idle');
+      dom.bookTotalVerdict.textContent = 'Уточните толщину всех книг — и здесь появится общий вердикт.';
+      return;
+    }
+    const manualNote = v.manual ? ' Учтены ручные значения толщины.' : '';
+    if (v.fits) {
+      dom.bookTotal.classList.add('book-total--fit');
+      dom.bookTotalVerdict.textContent = `Все книги (${v.count} шт.) поместятся: суммарная толщина ${fmtCm(v.total)} см ≤ ${fmtCm(v.free)} см свободно.${manualNote}`;
+    } else {
+      dom.bookTotal.classList.add('book-total--nofit');
+      dom.bookTotalVerdict.textContent = `Все книги (${v.count} шт.) не поместятся: суммарная толщина ${fmtCm(v.total)} см больше ${fmtCm(v.free)} см — не хватает ${fmtCm(v.shortage)} см.${manualNote}`;
+    }
   }
 
   function renderBook() {
@@ -1960,12 +2128,15 @@
     if (!ready) {
       dom.bookListWrap.hidden = true;
       dom.bookList.replaceChildren();
+      dom.bookTotal.hidden = true;
       updateCardSummaries();
       return;
     }
 
     const books = bookList();
-    if (!bookByIndex(state.bookSelected) && books.length) state.bookSelected = books[0].index;
+    if (!bookByIndex(state.bookSelected)) {
+      state.bookSelected = books.length ? books[0].index : null;
+    }
     const selected = selectedBook();
     const selectedIdx = selectedBookIndex();
     const multiple = books.length > 1;
@@ -1975,9 +2146,9 @@
     const isExtra = !!(selected && selected.extra);
     const override = bookOverride(selectedIdx);
     const hasPoints = !!(override && override.points);
-    dom.bookNumberLabel.textContent = multiple && selected
-      ? `Толщина корешка · Книга ${selected.index}`
-      : 'Толщина корешка';
+    dom.bookNumberLabel.textContent = !selected
+      ? 'Книга не выбрана'
+      : (multiple ? `Толщина корешка · Книга ${selected.index}` : 'Толщина корешка');
     dom.bookThickness.textContent = thickness != null ? fmtCm(thickness) : '—';
     dom.bookManualBadge.hidden = !manual;
     dom.bookManualNote.hidden = !manual;
@@ -1987,32 +2158,39 @@
           : `Толщина задана вручную${hasPoints ? ' по двум точкам на фото' : ''}: ${fmtCm(thickness)} см.`)
       : '';
     dom.btnAutoThickness.hidden = !manual || isExtra;
-    dom.bookEditActions.hidden = state.bookEditOpen || state.bookAddMode;
+    dom.bookEditActions.hidden = !selected || state.bookEditOpen || state.bookAddMode;
+    dom.btnEditThickness.disabled = !selected;
+    dom.btnDeleteBook.disabled = !selected || busy || state.bookRotating;
     dom.btnEditThicknessText.textContent = manual ? 'Изменить толщину вручную' : 'Уточнить толщину вручную';
     dom.btnEditThickness.setAttribute('aria-expanded', state.bookEditOpen ? 'true' : 'false');
-    dom.bookEditForm.hidden = !state.bookEditOpen;
+    dom.bookEditForm.hidden = !state.bookEditOpen || !selected;
 
     const ref = book.reference;
     const refText = ref.found
       ? `лист A4 ${fmtCm(ref.known_cm)} см, уверенность ${Math.round(ref.confidence * 100)}%`
       : 'A4 не найден';
-    let selectedConf = null;
-    if (selected && !isExtra && selected.confidence != null && Number.isFinite(Number(selected.confidence))) {
-      selectedConf = Math.round(Number(selected.confidence) * 100);
-    } else if (!isExtra && book.book && book.book.confidence != null && Number.isFinite(Number(book.book.confidence))) {
-      selectedConf = Math.round(Number(book.book.confidence) * 100);
+    if (selected) {
+      let selectedConf = null;
+      if (!isExtra && selected.confidence != null && Number.isFinite(Number(selected.confidence))) {
+        selectedConf = Math.round(Number(selected.confidence) * 100);
+      } else if (!isExtra && book.book && book.book.confidence != null && Number.isFinite(Number(book.book.confidence))) {
+        selectedConf = Math.round(Number(book.book.confidence) * 100);
+      }
+      const confText = selectedConf != null ? ` · уверенность ${selectedConf}%` : '';
+      const bookNote = multiple ? `Книга ${selected.index}: ` : '';
+      const autoNote = manual ? ` Толщина вручную: ${fmtCm(thickness)} см.` : '';
+      dom.bookSummary.textContent = `${bookNote}масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText})${confText}.${autoNote}`;
+    } else {
+      dom.bookSummary.textContent = 'Все найденные книги удалены — добавьте книгу вручную или загрузите другое фото.';
     }
-    const confText = selectedConf != null ? ` · уверенность ${selectedConf}%` : '';
-    const bookNote = multiple && selected ? `Книга ${selected.index}: ` : '';
-    const autoNote = manual ? ` Толщина вручную: ${fmtCm(thickness)} см.` : '';
-    dom.bookSummary.textContent = `${bookNote}масштаб ${fmt2(book.reference_px_per_cm)} px/см (${refText})${confText}.${autoNote}`;
 
     renderWarnings(dom.bookWarnings, book.warnings);
     // Совет API о толщине относится к основному корешку; показываем значение
     // выбранной книги, чтобы список советов не противоречил числу выше.
     const advice = book.advice.map((text) => {
       if (/^Толщина выбранного корешка/i.test(text)) {
-        const label = multiple && selected ? `Книга ${selected.index}` : 'Выбранный корешок';
+        if (!selected) return null;
+        const label = multiple ? `Книга ${selected.index}` : 'Выбранный корешок';
         if (manual) {
           const autoText = auto != null ? ` (авто-оценка ИИ: ${fmtCm(auto)} см)` : '';
           return `${label}: толщина вручную ${fmtCm(thickness)} см${autoText}.`;
@@ -2021,12 +2199,22 @@
         return `${label}: толщина не задана — отметьте две точки на фото или введите число.`;
       }
       return text;
-    });
+    }).filter(Boolean);
     dom.bookAdvice.replaceChildren(...advice.map((text) => el('li', null, text)));
 
     const freshData = freshShelf();
     renderBookList(freshData);
+    renderBookTotal(freshData);
     updateCardSummaries();
+    if (!selected) {
+      setVerdict(
+        dom.bookVerdict,
+        'idle',
+        'Проверка по полке',
+        'Все найденные книги удалены — добавьте книгу или загрузите другое фото.'
+      );
+      return;
+    }
     if (!freshData) {
       setVerdict(
         dom.bookVerdict,
@@ -2305,6 +2493,50 @@
       : `${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина по двум точкам: ${fmtCm(thickness)} см.`);
   }
 
+  /** Удалить книгу (найденную ИИ или добавленную вручную) из списка и всех расчётов. */
+  function deleteBook(index) {
+    if (!state.book || state.bookBusy || state.bookRotating || index == null) return;
+    const target = bookByIndex(index);
+    if (!target) return;
+    if (state.bookPointMode || state.bookAddMode || state.bookEditOpen) {
+      cancelBookPicking();
+      state.bookEditOpen = false;
+      resetBookEditHint();
+    }
+    // Если это была незавершённая ручная книга, cancelBookPicking уже удалил её.
+    if (!bookByIndex(index)) {
+      renderAll();
+      dom.btnAddBook.focus();
+      toast(`Книга ${index} удалена.`);
+      return;
+    }
+    const before = bookList();
+    const position = Math.max(0, before.findIndex((item) => item.index === index));
+    const wasSelected = state.bookSelected === index;
+    if (target.extra) {
+      state.bookExtras = state.bookExtras.filter((item) => item.index !== index);
+    } else if (!state.bookDeleted.includes(index)) {
+      state.bookDeleted.push(index);
+    }
+    delete state.bookOverrides[String(index)];
+    if (wasSelected) {
+      const after = bookList();
+      const next = after.length
+        ? after[Math.min(position, after.length - 1)]
+        : null;
+      state.bookSelected = next ? next.index : null;
+    }
+    renderAll();
+    const remaining = bookList();
+    const focusTarget = wasSelected && remaining.length
+      ? (bookIsMultiple()
+          ? dom.bookList.querySelector(`.book-item[data-book-index="${state.bookSelected}"]`)
+          : dom.btnEditThickness)
+      : (wasSelected ? dom.btnAddBook : dom.bookList.querySelector('.book-item'));
+    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+    toast(`Книга ${index} удалена из списка и расчёта.`);
+  }
+
   /** Выбрать книгу в списке «Книги на фото» (толщина, ручные правки и вердикт — для неё). */
   function selectBook(index) {
     if (!state.book || state.bookBusy || index === state.bookSelected) return;
@@ -2499,9 +2731,16 @@
     dom.btnEditThickness.addEventListener('click', openBookEdit);
     dom.btnCancelThickness.addEventListener('click', () => closeBookEdit({ refocus: true }));
     dom.btnAutoThickness.addEventListener('click', clearManualThickness);
+    dom.btnDeleteBook.addEventListener('click', () => deleteBook(selectedBookIndex()));
     dom.btnPickThickness.addEventListener('click', onPickThicknessClick);
     dom.btnAddBook.addEventListener('click', onAddBookClick);
     dom.bookList.addEventListener('click', (event) => {
+      const remove = event.target.closest ? event.target.closest('[data-delete-book]') : null;
+      if (remove) {
+        event.preventDefault();
+        deleteBook(Number(remove.dataset.deleteBook));
+        return;
+      }
       const item = event.target.closest ? event.target.closest('.book-item') : null;
       if (item) selectBook(Number(item.dataset.bookIndex));
     });

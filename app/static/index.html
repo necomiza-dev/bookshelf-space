@@ -395,6 +395,15 @@
                       <span id="btnEditThicknessText">Уточнить толщину вручную</span>
                     </button>
                     <button class="btn btn--ghost btn--compact" id="btnAutoThickness" type="button" hidden>Вернуть авто</button>
+                    <button class="btn btn--ghost btn--compact book-delete-btn" id="btnDeleteBook" type="button" title="Удалить выбранную книгу из списка и расчёта">
+                      <svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                        <path d="M4 7h16"/>
+                        <path d="M9.5 7V4.5h5V7"/>
+                        <path d="M6.5 7l.8 12.5h9.4L17.5 7"/>
+                        <path d="M10 11v5M14 11v5"/>
+                      </svg>
+                      Удалить книгу
+                    </button>
                   </div>
                   <form class="book-edit" id="bookEditForm" hidden novalidate>
                     <label for="bookThicknessInput">Толщина корешка, см</label>
@@ -426,6 +435,13 @@
                     <span id="btnAddBookText">Добавить и посчитать книгу</span>
                   </button>
                 </div>
+                <div class="book-total book-total--idle" id="bookTotal" hidden>
+                  <div class="book-total-head">
+                    <span class="book-total-label" id="bookTotalLabel">Все книги вместе</span>
+                    <span class="book-total-value"><span id="bookTotalThickness">—</span><span class="unit">см</span></span>
+                  </div>
+                  <p class="book-total-verdict" id="bookTotalVerdict" aria-live="polite"></p>
+                </div>
                 <p class="book-summary" id="bookSummary"></p>
                 <div class="verdict verdict--idle" id="bookVerdict" role="status" aria-live="polite">
                   <span class="verdict-icon" aria-hidden="true">
@@ -442,7 +458,7 @@
                 <ul class="advice-list advice-list--compact" id="bookAdvice"></ul>
               </div>
 
-              <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — зависит от типа бумаги; наклон камеры и перспектива искажают толщину. Если ИИ ошибся или не нашёл книгу, уточните толщину числом, двумя точками на фото или добавьте книгу кнопкой выше.</p>
+              <p class="note"><strong>Важно:</strong> толщина корешка не равна однозначно числу страниц — зависит от типа бумаги; наклон камеры и перспектива искажают толщину. Если ИИ ошибся или не нашёл книгу, уточните толщину числом, двумя точками на фото, добавьте книгу кнопкой выше или удалите лишнюю.</p>
             </div>
           </div>
         </div>
