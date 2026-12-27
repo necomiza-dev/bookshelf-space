@@ -31,6 +31,8 @@ weights/*.engine
 weights/*.torchscript
 weights/*.pt.part
 *.pt
+# Обученные веса нужны сервису при развёртывании
+!weights/best.pt
 
 # Логи и временные файлы скриптов
 *.log
