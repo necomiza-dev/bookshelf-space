@@ -166,7 +166,7 @@
     bookSelected: null,       // номер выбранного корешка на фото новой книги (с 1); null — выбрать основной
     bookOverrides: {},        // { [bookIndex]: { thickness: number|null, points: {a,b}|null } }
     bookExtras: [],           // книги, добавленные вручную кнопкой «Добавить и посчитать книгу»
-    bookDeleted: [],          // индексы найденных ИИ книг, удалённых пользователем (для текущего ответа)
+    bookDeleted: [],          // индексы найденных моделью книг, удалённых пользователем (для текущего ответа)
     bookAddMode: false,        // сейчас добавляем новую книгу и отмечаем две её границы
     bookPointMode: false,      // на фото выбираются две точки для замера толщины
     bookPointA: null,          // первая точка замера (0..1), ждём вторую
@@ -1483,14 +1483,14 @@
     if (detailEl) detailEl.textContent = detail;
   }
 
-  /** Корешки, найденные ИИ в ответе /predict_book (для старых ответов без books — один основной). */
+  /** Корешки, найденные моделью в ответе /predict_book (для старых ответов без books — один основной). */
   function serverBooks(payload) {
     if (!payload) return [];
     if (Array.isArray(payload.books) && payload.books.length) return payload.books;
     return payload.book ? [payload.book] : [];
   }
 
-  /** Все корешки на фото новой книги: найденные ИИ (кроме удалённых) + добавленные вручную. */
+  /** Все корешки на фото новой книги: найденные моделью (кроме удалённых) + добавленные вручную. */
   function bookList() {
     if (!state.book) return [];
     const hidden = new Set(state.bookDeleted);
@@ -1500,7 +1500,7 @@
       .sort((a, b) => Number(a.index) - Number(b.index));
   }
 
-  /** После нового ответа сервера развести индексы ручных книг с найденными ИИ. */
+  /** После нового ответа сервера развести индексы ручных книг с найденными моделью. */
   function reconcileBookExtras() {
     if (!state.bookExtras.length) return;
     const used = new Set(serverBooks(state.book).map((item) => item.index));
@@ -1529,7 +1529,7 @@
 
   function nextBookIndex() {
     let max = 0;
-    // Учитываем и удалённые книги ИИ, чтобы новая ручная книга не заняла их номер.
+    // Учитываем и удалённые книги модели, чтобы новая ручная книга не заняла их номер.
     for (const item of serverBooks(state.book)) max = Math.max(max, Number(item.index) || 0);
     for (const item of state.bookExtras) max = Math.max(max, Number(item.index) || 0);
     for (const key of Object.keys(state.bookOverrides)) max = Math.max(max, Number(key) || 0);
@@ -1575,7 +1575,7 @@
     state.bookOverrides[key] = Object.assign({}, previous, patch || {});
   }
 
-  /** Авто-оценка ИИ для указанного (по умолчанию выбранного) корешка. */
+  /** Авто-оценка модели для указанного (по умолчанию выбранного) корешка. */
   function autoBookThickness(index) {
     const idx = index != null ? index : selectedBookIndex();
     if (idx == null) return null;
@@ -1590,7 +1590,7 @@
     return null;
   }
 
-  /** Толщина корешка, которая участвует в расчёте: ручная или авто от ИИ. */
+  /** Толщина корешка, которая участвует в расчёте: ручная или авто от модели. */
   function effectiveBookThickness(index) {
     const idx = index != null ? index : selectedBookIndex();
     if (idx == null) return null;
@@ -2154,7 +2154,7 @@
     dom.bookManualNote.hidden = !manual;
     dom.bookManualNote.textContent = manual
       ? (auto != null
-          ? `Авто-оценка ИИ: ${fmtCm(auto)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
+          ? `Авто-оценка модели: ${fmtCm(auto)} см. В расчёте и вердикте используется ручное значение ${fmtCm(thickness)} см.`
           : `Толщина задана вручную${hasPoints ? ' по двум точкам на фото' : ''}: ${fmtCm(thickness)} см.`)
       : '';
     dom.btnAutoThickness.hidden = !manual || isExtra;
@@ -2192,7 +2192,7 @@
         if (!selected) return null;
         const label = multiple ? `Книга ${selected.index}` : 'Выбранный корешок';
         if (manual) {
-          const autoText = auto != null ? ` (авто-оценка ИИ: ${fmtCm(auto)} см)` : '';
+          const autoText = auto != null ? ` (авто-оценка модели: ${fmtCm(auto)} см)` : '';
           return `${label}: толщина вручную ${fmtCm(thickness)} см${autoText}.`;
         }
         if (auto != null) return `${label}: толщина ${fmtCm(auto)} см.`;
@@ -2320,7 +2320,7 @@
 
   function clearManualThickness() {
     const selected = selectedBook();
-    if (selected && selected.extra) return; // у добавленной вручную книги нет авто-оценки ИИ
+    if (selected && selected.extra) return; // у добавленной вручную книги нет авто-оценки модели
     const index = selectedBookIndex();
     const override = bookOverride(index);
     if (!override || (override.thickness == null && !override.points) || state.bookBusy) return;
@@ -2333,8 +2333,8 @@
     const auto = autoBookThickness(index);
     const prefix = bookIsMultiple() && index != null ? `Книга ${index}: ` : '';
     toast(auto != null
-      ? `${prefix}возвращена авто-оценка ИИ: ${fmtCm(auto)} см.`
-      : 'Возвращена авто-оценка ИИ.');
+      ? `${prefix}возвращена авто-оценка модели: ${fmtCm(auto)} см.`
+      : 'Возвращена авто-оценка модели.');
   }
 
   // ------------------------------------------------------------------ //
@@ -2394,7 +2394,7 @@
     dom.btnAddBookText.textContent = state.bookAddMode ? 'Отменить добавление' : 'Добавить и посчитать книгу';
   }
 
-  /** Добавить к списку книгу, которую не нашёл ИИ, и сразу перейти к выбору двух точек. */
+  /** Добавить к списку книгу, которую не нашла модель, и сразу перейти к выбору двух точек. */
   function onAddBookClick() {
     if (!state.book || state.bookBusy || state.bookError) return;
     if (state.bookAddMode) {
@@ -2493,7 +2493,7 @@
       : `${bookIsMultiple() ? `Книга ${index}: ` : ''}толщина по двум точкам: ${fmtCm(thickness)} см.`);
   }
 
-  /** Удалить книгу (найденную ИИ или добавленную вручную) из списка и всех расчётов. */
+  /** Удалить книгу (найденную моделью или добавленную вручную) из списка и всех расчётов. */
   function deleteBook(index) {
     if (!state.book || state.bookBusy || state.bookRotating || index == null) return;
     const target = bookByIndex(index);

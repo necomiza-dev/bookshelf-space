@@ -1,10 +1,10 @@
-﻿"""Инференс YOLO26n и бизнес-логика замеров полки и новой книги.
+"""Инференс YOLO26n и бизнес-логика замеров полки и новой книги.
 
 Слой отвечает за:
   * ленивую загрузку весов (MODEL_PATH → weights/best.pt → weights/yolo26n.pt →
     WEIGHTS_URL → автозагрузка Ultralytics) и проверку, что модель обучена
     классам book_spine / reference_object;
-  * декодирование изображения и применение EXIF-ориентации (Pillow);
+  * декодирование изображения и применение EXIF-ориентации;
   * вызов модели (Ultralytics YOLO26n) и разбор рамок;
   * калибровку масштаба по эталону (или ручной масштаб как fallback);
   * расчёт полок через чистые функции app.measurement.
@@ -162,7 +162,7 @@ class ShelfAnalyzer:
         return "yolo26n.pt", "ultralytics-auto"
 
     def _download_weights(self, url: str, target: Path) -> None:
-        """Скачать веса по URL (например, ассет GitHub Release) во временный файл."""
+        """Скачать веса по URL во временный файл."""
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".part")
         logger.info("Скачиваю веса из WEIGHTS_URL в %s", target)
@@ -255,7 +255,7 @@ class ShelfAnalyzer:
         import numpy as np  # numpy уже приходит с Ultralytics
 
         width, height = image.size
-        # Ultralytics ожидает BGR-массив (как после cv2.imread).
+        # Ultralytics ожидает BGR-массив (каналы в порядке B, G, R).
         bgr = np.ascontiguousarray(np.asarray(image)[:, :, ::-1])
         results = self._model.predict(
             source=bgr,

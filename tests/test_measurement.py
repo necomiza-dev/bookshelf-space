@@ -6,8 +6,8 @@
     python -m unittest discover tests -v
     python -m unittest tests.test_measurement -v
 
-Тесты используют только стандартную библиотеку unittest + Pillow/Pydantic
-(без torch/Ultralytics), поэтому идут быстро и не требуют GPU.
+Тесты используют стандартную библиотеку unittest, библиотеку обработки
+изображений и Pydantic (без torch/Ultralytics), поэтому идут быстро и не требуют GPU.
 """
 
 from __future__ import annotations

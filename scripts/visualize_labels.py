@@ -20,7 +20,7 @@
     python scripts/visualize_labels.py --source dataset_raw --out docs/images/labels_raw
     python scripts/visualize_labels.py --images-dir image --labels-dir annotations_yolo --count 4
 
-Зависимости: Pillow (PIL). Разбор меток переиспользуется из prepare_dataset.py.
+Разбор меток переиспользуется из prepare_dataset.py.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ COLOR_DARK_TEXT = (30, 23, 20)
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
-    """Подобрать системный шрифт с кириллицей; при неудаче — встроенный Pillow."""
+    """Подобрать системный шрифт с кириллицей; при неудаче — встроенный шрифт по умолчанию."""
     names = (
         ["arialbd.ttf", "segoeuib.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"]
         if bold
@@ -82,8 +82,8 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
                 except OSError:
                     continue
     try:
-        return ImageFont.load_default(size=size)  # Pillow >= 10.1
-    except TypeError:  # pragma: no cover - старый Pillow
+        return ImageFont.load_default(size=size)
+    except TypeError:  # pragma: no cover
         return ImageFont.load_default()
 
 

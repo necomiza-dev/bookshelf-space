@@ -556,7 +556,6 @@ def main(argv: list[str] | None = None) -> int:
     if summary["test"]:
         print(f"mAP50 test:        {_fmt_metric(summary['test']['map50'])}")
     print("\nДальше: запустите сервис  uvicorn app.main:app --host 0.0.0.0 --port 8000")
-    print("Для Render: загрузите weights/best.pt в релиз/хранилище и задайте WEIGHTS_URL.")
     return 0 if summary["status"] == "ok" else 1
 
 
